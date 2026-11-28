@@ -35,12 +35,6 @@ public class StatusBadge extends JLabel {
         return withThemePalette("Sin archivos", "Status.inProgress");
     }
 
-    public static StatusBadge forPlanState(boolean activo) {
-        return activo
-            ? withThemePalette("Activo", "Status.delivered")
-            : withThemePalette("Borrador", "Status.pending");
-    }
-
     private static StatusBadge withThemePalette(String text, String colorKeyPrefix) {
         return new StatusBadge(
             text,

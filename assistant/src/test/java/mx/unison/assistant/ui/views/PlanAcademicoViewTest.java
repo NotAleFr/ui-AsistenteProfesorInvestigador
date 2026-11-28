@@ -16,7 +16,6 @@ import mx.unison.assistant.model.Evidencia;
 import mx.unison.assistant.model.Periodo;
 import mx.unison.assistant.model.PlanAcademico;
 import mx.unison.assistant.service.AppServices;
-import mx.unison.assistant.ui.common.StatusBadge;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
@@ -93,14 +92,12 @@ class PlanAcademicoViewTest {
 
             view.selectPlanById(borrador.getIdPlanAcademico());
             assertTrue(view.saveDraftButton.isEnabled());
+            assertEquals("Borrador", view.statusValue.getText());
 
             view.selectPlanById(activo.getIdPlanAcademico());
             assertFalse(view.saveDraftButton.isEnabled());
             assertFalse(view.activatePlanButton.isEnabled());
-
-            // El espacio del estado alcanza para el badge más ancho
-            int anchoActivo = StatusBadge.forPlanState(true).getPreferredSize().width;
-            assertTrue(view.planStatusSlot.getPreferredSize().width >= anchoActivo);
+            assertEquals("Activo", view.statusValue.getText());
         });
     }
 
