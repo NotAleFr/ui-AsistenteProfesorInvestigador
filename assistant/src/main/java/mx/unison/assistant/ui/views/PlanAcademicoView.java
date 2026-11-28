@@ -15,7 +15,6 @@ import mx.unison.assistant.model.PlanAcademico;
 import mx.unison.assistant.service.AppServices;
 import mx.unison.assistant.ui.common.CategorySection;
 import mx.unison.assistant.ui.common.PageHeader;
-import mx.unison.assistant.ui.common.StatusBadge;
 import mx.unison.assistant.ui.common.Ui;
 import mx.unison.assistant.ui.dialogs.PlanDialog;
 import mx.unison.assistant.ui.dialogs.RegistroDialog;
@@ -26,7 +25,7 @@ public class PlanAcademicoView extends JPanel {
 
     JComboBox<PlanAcademico> planCombo = new JComboBox<>();
     JLabel periodValue = new JLabel("-");
-    JPanel planStatusSlot = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 4));
+    JLabel statusValue = new JLabel("-");
     JButton addRecordButton;
     JButton activatePlanButton;
     JButton saveDraftButton;
@@ -90,8 +89,7 @@ public class PlanAcademicoView extends JPanel {
             }
         });
         periodValue.putClientProperty("FlatLaf.style", "font: semibold, size: 14");
-
-        planStatusSlot.setOpaque(false);
+        statusValue.putClientProperty("FlatLaf.style", "font: semibold, size: 14");
 
         JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         left.setOpaque(false);
@@ -99,9 +97,7 @@ public class PlanAcademicoView extends JPanel {
         left.add(Box.createHorizontalStrut(32));
         left.add(Ui.field("Periodo", periodValue));
         left.add(Box.createHorizontalStrut(32));
-        left.add(Ui.field("Estado", planStatusSlot));
-        // Ui.field fija el ancho del espacio vacío; se ajusta al badge más ancho para que no se corte
-        planStatusSlot.setPreferredSize(new Dimension(widestPlanBadgeWidth(), 34));
+        left.add(Ui.field("Estado", statusValue));
 
         addRecordButton = Ui.primaryButton("Añadir Registro", () -> onAddRecord());
 
@@ -113,12 +109,6 @@ public class PlanAcademicoView extends JPanel {
         toolbar.add(left, BorderLayout.WEST);
         toolbar.add(right, BorderLayout.EAST);
         return toolbar;
-    }
-
-    private static int widestPlanBadgeWidth() {
-        int activeWidth = StatusBadge.forPlanState(true).getPreferredSize().width;
-        int draftWidth = StatusBadge.forPlanState(false).getPreferredSize().width;
-        return Math.max(activeWidth, draftWidth);
     }
 
     // Una sección (tabla) por cada categoría del catálogo (RF-02)
@@ -339,16 +329,15 @@ public class PlanAcademicoView extends JPanel {
         saveDraftButton.setEnabled(hasPlan && !currentPlan.isActivo());
         deletePlanButton.setEnabled(hasPlan);
 
-        planStatusSlot.removeAll();
         if (hasPlan) {
-            planStatusSlot.add(StatusBadge.forPlanState(currentPlan.isActivo()));
+            boolean active = currentPlan.isActivo();
+            statusValue.setText(active ? "Activo" : "Borrador");
+            statusValue.setForeground(UIManager.getColor(
+                active ? "Status.delivered.foreground" : "Status.pending.foreground"));
         } else {
-            JLabel emptyStatus = new JLabel("-");
-            emptyStatus.putClientProperty("FlatLaf.style", "font: semibold, size: 14");
-            planStatusSlot.add(emptyStatus);
+            statusValue.setText("-");
+            statusValue.setForeground(UIManager.getColor("Label.foreground"));
         }
-        planStatusSlot.revalidate();
-        planStatusSlot.repaint();
     }
 
     public void onAddRecord() {
