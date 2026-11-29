@@ -59,6 +59,8 @@ class BackendServicesTest {
     private AlertaService alertaService;
     private AjustesService ajustesService;
     private DocumentoService documentoService;
+    // Los nombres de plan no se repiten, así que los helpers les agregan un número
+    private int helperPlanCount;
 
     @BeforeEach
     void setUp() {
@@ -122,6 +124,21 @@ class BackendServicesTest {
         PlanAcademico plan = planService.createPlan("Plan 2026-1", 2026, "2026-1");
         assertFalse(plan.isActivo());
         assertEquals(List.of(plan), planService.listPlans());
+    }
+
+    @Test
+    void testCrearPlanRechazaNombreRepetido() throws Exception {
+        planService.createPlan("Plan Otoño", 2026, "2026-2");
+
+        IllegalArgumentException repeatedName = assertThrows(IllegalArgumentException.class,
+                () -> planService.createPlan("Plan Otoño", 2026, "2026-2"));
+        assertEquals("Ya existe un plan académico con ese nombre.", repeatedName.getMessage());
+        assertThrows(IllegalArgumentException.class, () -> planService.createPlan("  PLAN OTOÑO  ", 2026, "2026-1"));
+        assertThrows(IllegalArgumentException.class, () -> planService.createPlan("plan otoño", 2027, "2027-1"));
+
+        PlanAcademico otherPlan = planService.createPlan("Plan Primavera", 2026, "2026-1");
+        assertEquals("Plan Primavera", otherPlan.getNombrePlan());
+        assertEquals(2, planService.listPlans().size());
     }
 
     @Test
@@ -837,7 +854,7 @@ class BackendServicesTest {
 
     private void agregarEvidencia(String periodo, boolean activo, int estatus, String fechaFinalizacion)
             throws SQLException {
-        PlanAcademico plan = planService.createPlan("Plan " + periodo,
+        PlanAcademico plan = planService.createPlan(nextHelperPlanName("Plan " + periodo),
                 Periodo.yearOf(periodo), periodo);
         Evidencia evidencia = nuevoRegistro(plan);
         evidencia.setAnio(plan.getAnioPlan());
@@ -858,10 +875,15 @@ class BackendServicesTest {
     }
 
     private Evidencia registroEnSeguimiento() throws Exception {
-        PlanAcademico plan = planService.createPlan("Plan activo", 2026, "2026-2");
+        PlanAcademico plan = planService.createPlan(nextHelperPlanName("Plan activo"), 2026, "2026-2");
         Evidencia registro = planService.addRecord(nuevoRegistro(plan));
         planService.activatePlan(plan.getIdPlanAcademico());
         return registro;
+    }
+
+    private String nextHelperPlanName(String baseName) {
+        helperPlanCount++;
+        return baseName + " " + helperPlanCount;
     }
 
     private Evidencia nuevoRegistro(PlanAcademico plan) {

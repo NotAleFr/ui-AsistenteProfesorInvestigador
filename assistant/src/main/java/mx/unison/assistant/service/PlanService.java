@@ -47,9 +47,23 @@ public class PlanService {
         if (Periodo.yearOf(periodo) != anio) {
             throw new IllegalArgumentException("El periodo debe pertenecer al año del plan.");
         }
-        PlanAcademico plan = new PlanAcademico(0, nombre.trim(), anio, periodo, false);
+        String trimmedName = nombre.trim();
+        if (planNameExists(trimmedName)) {
+            throw new IllegalArgumentException("Ya existe un plan académico con ese nombre.");
+        }
+        PlanAcademico plan = new PlanAcademico(0, trimmedName, anio, periodo, false);
         planDAO.insert(plan);
         return plan;
+    }
+
+    // Se compara en Java porque lower() de SQLite no reconoce acentos ni la ñ
+    private boolean planNameExists(String trimmedName) throws SQLException {
+        for (PlanAcademico existingPlan : planDAO.findAll()) {
+            if (existingPlan.getNombrePlan().trim().equalsIgnoreCase(trimmedName)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public List<Evidencia> getRecords(int idPlanAcademico) throws SQLException {
