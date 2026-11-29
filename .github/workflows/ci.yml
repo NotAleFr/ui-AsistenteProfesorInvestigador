@@ -1,0 +1,160 @@
+name: Pruebas en macOS y Windows
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # Permite correrlo a mano desde la pestaña Actions
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    name: Pruebas (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      # Si falla un sistema, el otro sigue corriendo
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: assistant
+
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v7
+
+      - name: Instalar Java 27
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '27'
+          cache: maven
+          cache-dependency-path: assistant/pom.xml
+
+      - name: Correr pruebas JUnit
+        run: mvn -B test
+
+      # Deja el JAR y sus dependencias en target/jpackage-input y la app en target/jpackage
+      - name: Empaquetar la app (app-image)
+        run: mvn -B -Pjpackage package -DskipTests
+
+      # Abre la app con datos de ejemplo y luego la app empaquetada; cada una debe seguir viva a los 20 s
+      - name: Abrir la app en macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          mkdir -p target/smoke
+
+          check_still_running() {
+            local app_label=$1
+            local app_pid=$2
+            local app_log=$3
+            sleep 20
+            if ! kill -0 "$app_pid" 2>/dev/null; then
+              echo "::error::La app ($app_label) se cerró sola al iniciar en macOS"
+              cat "$app_log"
+              exit 1
+            fi
+            screencapture -x "target/smoke/captura-macos-$app_label.png" || echo "No se pudo tomar la captura"
+            kill "$app_pid" || true
+            sleep 2
+          }
+
+          java -Dasistente.demo=true -Dasistente.dataDir=target/smoke -cp "target/jpackage-input/*" \
+            mx.unison.assistant.app.Main > target/smoke/app-demo.log 2>&1 &
+          check_still_running demo $! target/smoke/app-demo.log
+
+          target/jpackage/AsistenteProfesor.app/Contents/MacOS/AsistenteProfesor \
+            > target/smoke/app-empaquetada.log 2>&1 &
+          check_still_running empaquetada $! target/smoke/app-empaquetada.log
+
+          if [ ! -f "$HOME/Library/Application Support/AsistenteProfesor/base_datos.db" ]; then
+            echo "::error::La app empaquetada no creó la base de datos en Application Support"
+            exit 1
+          fi
+
+      - name: Abrir la app en Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force target\smoke | Out-Null
+
+          function Test-StillRunning($appLabel, $appProcess) {
+            Start-Sleep -Seconds 20
+            if ($appProcess.HasExited) {
+              Write-Host "::error::La app ($appLabel) se cerró sola al iniciar en Windows"
+              Get-Content "target\smoke\app-$appLabel-out.log", "target\smoke\app-$appLabel-err.log"
+              exit 1
+            }
+            try {
+              Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+              $screenBounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $screenImage = New-Object System.Drawing.Bitmap($screenBounds.Width, $screenBounds.Height)
+              $screenGraphics = [System.Drawing.Graphics]::FromImage($screenImage)
+              $screenGraphics.CopyFromScreen($screenBounds.Location, [System.Drawing.Point]::Empty, $screenBounds.Size)
+              $screenImage.Save("target\smoke\captura-windows-$appLabel.png", [System.Drawing.Imaging.ImageFormat]::Png)
+            } catch {
+              Write-Host "No se pudo tomar la captura: $_"
+            }
+            Stop-Process -Id $appProcess.Id -Force
+            # El lanzador de jpackage abre la JVM en un proceso hijo con el mismo nombre
+            Get-Process -Name AsistenteProfesor -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Seconds 2
+          }
+
+          $demoApp = Start-Process -FilePath "java" -PassThru `
+            -ArgumentList "-Dasistente.demo=true", "-Dasistente.dataDir=target\smoke", "-cp", "target\jpackage-input\*", "mx.unison.assistant.app.Main" `
+            -RedirectStandardOutput "target\smoke\app-demo-out.log" `
+            -RedirectStandardError "target\smoke\app-demo-err.log"
+          Test-StillRunning "demo" $demoApp
+
+          $packagedApp = Start-Process -FilePath "target\jpackage\AsistenteProfesor\AsistenteProfesor.exe" -PassThru `
+            -RedirectStandardOutput "target\smoke\app-empaquetada-out.log" `
+            -RedirectStandardError "target\smoke\app-empaquetada-err.log"
+          Test-StillRunning "empaquetada" $packagedApp
+
+          if (-not (Test-Path "$env:LOCALAPPDATA\AsistenteProfesor\base_datos.db")) {
+            Write-Host "::error::La app empaquetada no creó la base de datos en LOCALAPPDATA"
+            exit 1
+          }
+
+      # En macOS se entrega el instalador .dmg (reemplaza el app-image en target/jpackage)
+      - name: Crear instalador dmg
+        if: runner.os == 'macOS'
+        run: mvn -B -Pjpackage package -DskipTests "-Djpackage.type=dmg"
+
+      - name: Subir instalador de macOS
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: AsistenteProfesor-macos
+          path: assistant/target/jpackage/*.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Subir app de Windows
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: AsistenteProfesor-windows
+          path: assistant/target/jpackage/AsistenteProfesor
+          if-no-files-found: error
+          retention-days: 7
+
+      # Sube capturas y logs aunque algo haya fallado
+      - name: Subir capturas y logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: resultado-${{ matrix.os }}
+          path: |
+            assistant/target/smoke/*.png
+            assistant/target/smoke/*.log
+          if-no-files-found: warn
+          retention-days: 7
