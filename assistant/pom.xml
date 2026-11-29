@@ -16,6 +16,9 @@
   <properties>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <maven.compiler.release>27</maven.compiler.release>
+    <app.mainClass>mx.unison.assistant.app.Main</app.mainClass>
+    <!-- Carpeta con el JAR de la app y sus dependencias; es la entrada de jpackage -->
+    <jpackage.inputDir>${project.build.directory}/jpackage-input</jpackage.inputDir>
   </properties>
 
   <dependencyManagement>
@@ -99,6 +102,10 @@
           <version>3.4.2</version>
         </plugin>
         <plugin>
+          <artifactId>maven-dependency-plugin</artifactId>
+          <version>3.8.1</version>
+        </plugin>
+        <plugin>
           <artifactId>maven-install-plugin</artifactId>
           <version>3.1.2</version>
         </plugin>
@@ -123,16 +130,147 @@
         <artifactId>exec-maven-plugin</artifactId>
         <version>3.7.0</version>
         <configuration>
-          <mainClass>mx.unison.assistant.app.Main</mainClass>
-          <!-- En desarrollo la BD nueva trae datos de ejemplo (db_demo.sql) -->
+          <mainClass>${app.mainClass}</mainClass>
           <systemProperties>
+            <!-- En desarrollo la BD nueva trae datos de ejemplo (db_demo.sql) -->
             <systemProperty>
               <key>asistente.demo</key>
               <value>true</value>
             </systemProperty>
+            <!-- En desarrollo la BD y los adjuntos quedan en la carpeta del proyecto -->
+            <systemProperty>
+              <key>asistente.dataDir</key>
+              <value>.</value>
+            </systemProperty>
           </systemProperties>
         </configuration>
       </plugin>
+      <plugin>
+        <artifactId>maven-jar-plugin</artifactId>
+        <configuration>
+          <outputDirectory>${jpackage.inputDir}</outputDirectory>
+          <archive>
+            <manifest>
+              <mainClass>${app.mainClass}</mainClass>
+              <addClasspath>true</addClasspath>
+            </manifest>
+          </archive>
+        </configuration>
+      </plugin>
+      <plugin>
+        <artifactId>maven-dependency-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>copy-runtime-dependencies</id>
+            <phase>prepare-package</phase>
+            <goals>
+              <goal>copy-dependencies</goal>
+            </goals>
+            <configuration>
+              <outputDirectory>${jpackage.inputDir}</outputDirectory>
+              <includeScope>runtime</includeScope>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
     </plugins>
   </build>
+
+  <profiles>
+    <!--
+      mvn -Pjpackage package                       app-image (carpeta lista para abrir)
+      mvn -Pjpackage package -Djpackage.type=dmg   instalador en macOS (también pkg)
+      mvn -Pjpackage package -Djpackage.type=msi   instalador en Windows (también exe; requiere WiX)
+    -->
+    <profile>
+      <id>jpackage</id>
+      <properties>
+        <jpackage.type>app-image</jpackage.type>
+        <jpackage.appName>AsistenteProfesor</jpackage.appName>
+        <!-- jpackage solo acepta versiones numéricas -->
+        <jpackage.appVersion>1.0.0</jpackage.appVersion>
+        <jpackage.outputDir>${project.build.directory}/jpackage</jpackage.outputDir>
+        <!-- El jpackage del mismo JDK que corre Maven, no el primero del PATH -->
+        <jpackage.executable>${java.home}/bin/jpackage</jpackage.executable>
+      </properties>
+      <build>
+        <plugins>
+          <plugin>
+            <!-- jpackage falla si la carpeta de salida ya tiene la app -->
+            <artifactId>maven-clean-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>clean-jpackage-output</id>
+                <phase>prepare-package</phase>
+                <goals>
+                  <goal>clean</goal>
+                </goals>
+                <configuration>
+                  <excludeDefaultDirectories>true</excludeDefaultDirectories>
+                  <filesets>
+                    <fileset>
+                      <directory>${jpackage.outputDir}</directory>
+                    </fileset>
+                  </filesets>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>exec-maven-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>jpackage</id>
+                <phase>package</phase>
+                <goals>
+                  <goal>exec</goal>
+                </goals>
+                <configuration>
+                  <executable>${jpackage.executable}</executable>
+                  <!-- Sin asistente.demo ni asistente.dataDir: la app instalada arranca vacía en la carpeta del sistema -->
+                  <arguments>
+                    <argument>--type</argument>
+                    <argument>${jpackage.type}</argument>
+                    <argument>--name</argument>
+                    <argument>${jpackage.appName}</argument>
+                    <argument>--app-version</argument>
+                    <argument>${jpackage.appVersion}</argument>
+                    <argument>--description</argument>
+                    <argument>${project.name}</argument>
+                    <argument>--input</argument>
+                    <argument>${jpackage.inputDir}</argument>
+                    <argument>--main-jar</argument>
+                    <argument>${project.build.finalName}.jar</argument>
+                    <argument>--main-class</argument>
+                    <argument>${app.mainClass}</argument>
+                    <argument>--dest</argument>
+                    <argument>${jpackage.outputDir}</argument>
+                    <argument>--java-options</argument>
+                    <argument>-Dfile.encoding=UTF-8</argument>
+                    <argument>--java-options</argument>
+                    <argument>-Dstdout.encoding=UTF-8</argument>
+                    <!-- sqlite-jdbc y FlatLaf cargan bibliotecas nativas -->
+                    <argument>--java-options</argument>
+                    <argument>--enable-native-access=ALL-UNNAMED</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+    <profile>
+      <id>jpackage-windows</id>
+      <activation>
+        <os>
+          <family>windows</family>
+        </os>
+      </activation>
+      <properties>
+        <jpackage.executable>${java.home}/bin/jpackage.exe</jpackage.executable>
+      </properties>
+    </profile>
+  </profiles>
 </project>
