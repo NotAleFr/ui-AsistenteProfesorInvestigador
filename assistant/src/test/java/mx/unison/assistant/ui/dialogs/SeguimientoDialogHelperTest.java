@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.File;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import mx.unison.assistant.model.Documento;
@@ -46,5 +47,15 @@ class SeguimientoDialogHelperTest {
 
         String warning = SeguimientoDialog.undeletedFilesMessage(List.of("constancia.pdf", "oficio.jpg"));
         assertTrue(warning.contains("constancia.pdf, oficio.jpg"));
+    }
+
+    @Test
+    void testFechaInicioPorDefectoRespetaFinPasado() {
+        LocalDate today = LocalDate.of(2026, 11, 30);
+
+        assertEquals("30/11/2026", SeguimientoDialog.defaultStartDateText(null, null, today));
+        assertEquals("30/11/2026", SeguimientoDialog.defaultStartDateText("", "2026-12-31", today));
+        assertEquals("", SeguimientoDialog.defaultStartDateText(null, "2026-06-30", today));
+        assertEquals("15/01/2026", SeguimientoDialog.defaultStartDateText("2026-01-15", "2026-06-30", today));
     }
 }

@@ -16,6 +16,7 @@ import javax.swing.table.DefaultTableModel;
 import mx.unison.assistant.model.Evidencia;
 import mx.unison.assistant.service.AppServices;
 import mx.unison.assistant.service.ReporteService;
+import mx.unison.assistant.ui.common.ConcentradoExport;
 import mx.unison.assistant.ui.common.PageHeader;
 import mx.unison.assistant.ui.common.Ui;
 
@@ -27,11 +28,14 @@ public class ReportesView extends JPanel {
     private final JLabel reportSubtitle = new JLabel();
     private final JLabel emptyNoticeLabel = new JLabel();
     private final JButton exportExcelButton;
+    private final JButton exportAnnualButton;
 
     private DefaultTableModel previewModel;
     private int selectedYear = Year.now().getValue();
     private List<Evidencia> currentEvidences = List.of();
     private boolean updatingYearCombo;
+    // true si falló la consulta del año: la tabla vacía no significa que el año no tenga evidencias
+    private boolean yearLoadFailed;
 
     public ReportesView(AppServices services) {
         this.services = services;
@@ -39,10 +43,11 @@ public class ReportesView extends JPanel {
         Ui.applyViewStyle(this);
 
         exportExcelButton = Ui.secondaryButton("Exportar Excel (.xlsx)", () -> onExportExcel());
+        exportAnnualButton = Ui.primaryButton("Exportar reporte anual", () -> onExport());
 
         PageHeader header = new PageHeader("Reporte de evidencia anual");
         header.addAction(exportExcelButton);
-        header.addAction(Ui.primaryButton("Exportar reporte anual", () -> onExport()));
+        header.addAction(exportAnnualButton);
 
         JPanel top = new JPanel(new BorderLayout());
         top.setOpaque(false);
@@ -164,9 +169,10 @@ public class ReportesView extends JPanel {
             BorderFactory.createEmptyBorder(10, 0, 10, 0)
         ));
         metaRow.add(new JLabel("<html><b>Académico:</b> Dra. Mery Helen Pesantes Espinoza</html>"));
-        metaRow.add(new JLabel("<html><b>PRODEP Vigente:</b> Sí</html>"));
-        metaRow.add(new JLabel("<html><b>Categoría:</b> Profesor-Investigador Titular</html>"));
         metaRow.add(new JLabel("<html><b>Formato:</b> Anexo 5 — Reglamento PEDPD</html>"));
+        metaRow.add(new JLabel("<html><b>Categoría:</b> Profesor-Investigador Titular</html>"));
+        // Celda vacía: la segunda fila solo lleva Categoría
+        metaRow.add(new JLabel());
 
         docHeader.add(uniLabel);
         docHeader.add(Box.createVerticalStrut(16));
@@ -216,10 +222,12 @@ public class ReportesView extends JPanel {
         reportSubtitle.setText("Informe anual de las actividades académicas para el año escolar " + year);
 
         previewModel.setRowCount(0);
+        yearLoadFailed = false;
         try {
             currentEvidences = services.reportes.getAnnualReport(year);
         } catch (SQLException e) {
             currentEvidences = List.of();
+            yearLoadFailed = true;
             showError("No se pudieron cargar las evidencias del año " + year + ": " + e.getMessage());
         }
 
@@ -236,11 +244,19 @@ public class ReportesView extends JPanel {
         }
 
         boolean hasRows = !currentEvidences.isEmpty();
-        emptyNoticeLabel.setText("No hay evidencias en estatus \"Entregado\" para el año " + year + ".");
+        if (yearLoadFailed) {
+            emptyNoticeLabel.setText("No se pudieron cargar las evidencias del año " + year + ".");
+        } else {
+            emptyNoticeLabel.setText("No hay evidencias en estatus \"Entregado\" para el año " + year + ".");
+        }
         emptyNoticeLabel.setVisible(!hasRows);
     }
 
     public void onExportExcel() {
+        if (yearLoadFailed) {
+            showYearNotLoadedError();
+            return;
+        }
         if (currentEvidences.isEmpty()) {
             boolean proceed = Ui.confirm(
                 this,
@@ -279,8 +295,7 @@ public class ReportesView extends JPanel {
     }
 
     private void runExcelExportInBackground(int year, Path destinationPath) {
-        exportExcelButton.setEnabled(false);
-        setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+        setExportRunning(true);
 
         SwingWorker<Path, Void> exportWorker = new SwingWorker<>() {
             @Override
@@ -290,8 +305,7 @@ public class ReportesView extends JPanel {
 
             @Override
             protected void done() {
-                exportExcelButton.setEnabled(true);
-                setCursor(Cursor.getDefaultCursor());
+                setExportRunning(false);
                 try {
                     Path savedPath = get();
                     Ui.info(
@@ -311,8 +325,53 @@ public class ReportesView extends JPanel {
         exportWorker.execute();
     }
 
+    // Concentrado anual (RF-18): un PDF con las evidencias entregadas y un ZIP con sus adjuntos
     public void onExport() {
-        Ui.info(this, "Exportar reporte anual", "Se exportará el reporte anual " + selectedYear + " (PDF + ZIP de adjuntos).");
+        if (yearLoadFailed) {
+            showYearNotLoadedError();
+            return;
+        }
+        int year = selectedYear;
+        if (currentEvidences.isEmpty()) {
+            boolean proceed = Ui.confirm(
+                this,
+                "El concentrado anual de " + year + " está vacío: no hay evidencias en estatus \"Entregado\".\n"
+                    + "¿Deseas exportarlo de todos modos?"
+            );
+            if (!proceed) {
+                return;
+            }
+        }
+
+        Path pdfPath = ConcentradoExport.askPdfDestination(
+            this, "Guardar reporte anual (PDF + ZIP de adjuntos)", "reporte_anual_" + year + ".pdf");
+        if (pdfPath == null) {
+            return;
+        }
+
+        setExportRunning(true);
+        ConcentradoExport.runInBackground(
+            this,
+            "el reporte anual " + year,
+            () -> services.reportes.exportAnnualReport(year, pdfPath),
+            () -> setExportRunning(false)
+        );
+    }
+
+    // Mientras corre una exportación no se puede iniciar otra
+    private void setExportRunning(boolean running) {
+        exportExcelButton.setEnabled(!running);
+        exportAnnualButton.setEnabled(!running);
+        if (running) {
+            setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+        } else {
+            setCursor(Cursor.getDefaultCursor());
+        }
+    }
+
+    private void showYearNotLoadedError() {
+        showError("No se pudieron cargar las evidencias del año " + selectedYear
+            + ", así que no se puede exportar. Vuelve a elegir el año e intenta de nuevo.");
     }
 
     private void showError(String message) {

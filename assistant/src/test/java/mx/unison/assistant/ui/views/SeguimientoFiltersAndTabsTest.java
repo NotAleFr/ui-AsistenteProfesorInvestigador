@@ -41,6 +41,19 @@ class SeguimientoFiltersAndTabsTest {
     }
 
     @Test
+    void testFiltroDeCantidadDeArchivosUsaLaCantidadExacta() {
+        // RF-11: "Cantidad archivos"
+        assertTrue(SeguimientoView.matchesFileCount(3, FiltrosPanel.ANY_FILE_COUNT));
+        assertTrue(SeguimientoView.matchesFileCount(0, "0"));
+        assertFalse(SeguimientoView.matchesFileCount(1, "0"));
+        assertTrue(SeguimientoView.matchesFileCount(2, "2"));
+        assertFalse(SeguimientoView.matchesFileCount(3, "2"));
+        assertTrue(SeguimientoView.matchesFileCount(5, FiltrosPanel.FIVE_OR_MORE_FILES));
+        assertTrue(SeguimientoView.matchesFileCount(9, FiltrosPanel.FIVE_OR_MORE_FILES));
+        assertFalse(SeguimientoView.matchesFileCount(4, FiltrosPanel.FIVE_OR_MORE_FILES));
+    }
+
+    @Test
     void testPestanasDeSemestreOrdenadasMasRecientePrimero() {
         assertEquals(
                 List.of("2026-2", "2026-1", "Todos"),

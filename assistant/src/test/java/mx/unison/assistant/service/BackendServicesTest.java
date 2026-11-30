@@ -784,8 +784,8 @@ class BackendServicesTest {
     }
 
     @Test
-    void testRestablecerTodoConAdjuntoAbiertoLimpiaLaBaseYAvisa() throws Exception {
-        // Windows no deja borrar un archivo abierto; en otros sistemas el borrado sí se puede
+    void testRestablecerTodoConAdjuntoAbiertoNoBorraNadaYAvisa() throws Exception {
+        // Windows no deja mover una carpeta con un archivo abierto; en otros sistemas sí se puede
         Assumptions.assumeTrue(System.getProperty("os.name").toLowerCase().contains("win"));
         Evidencia registro = registroEnSeguimiento();
         evidenciaService.updateTracking(registro, List.of(crearPdf("abierto.pdf")), null);
@@ -793,12 +793,45 @@ class BackendServicesTest {
         DatabaseConnection.createBackup();
 
         try (FileInputStream archivoAbierto = new FileInputStream(documentoService.resolveFile(adjunto).toFile())) {
-            assertThrows(IOException.class, () -> ajustesService.deleteAll());
+            IllegalStateException error = assertThrows(IllegalStateException.class, () -> ajustesService.deleteAll());
+            assertEquals(AjustesService.FILES_IN_USE_MESSAGE, error.getMessage());
         }
 
+        // Nada cambió: siguen el plan, la evidencia, el respaldo y el adjunto
+        assertFalse(planService.listPlans().isEmpty());
+        assertFalse(evidenciaService.findForTracking().isEmpty());
+        assertFalse(DatabaseConnection.listBackups().isEmpty());
+        assertTrue(Files.exists(documentoService.resolveFile(adjunto)));
+
+        // Ya cerrado el archivo, el restablecimiento termina completo
+        ajustesService.deleteAll();
         assertTrue(planService.listPlans().isEmpty());
-        assertTrue(evidenciaService.findForTracking().isEmpty());
-        assertTrue(DatabaseConnection.listBackups().isEmpty());
+        assertFalse(Files.exists(tempDir.resolve("archivos_adjuntos")));
+        assertFalse(Files.exists(tempDir.resolve("archivos_adjuntos.borrando")));
+    }
+
+    @Test
+    void testRestablecerTodoLimpiaCarpetaBorrandoDeIntentoAnterior() throws Exception {
+        Path leftoverAsideDir = tempDir.resolve("archivos_adjuntos.borrando").resolve("otros");
+        Files.createDirectories(leftoverAsideDir);
+        Files.writeString(leftoverAsideDir.resolve("pendiente.pdf"), "resto");
+        assertFalse(Files.exists(tempDir.resolve("archivos_adjuntos")));
+
+        ajustesService.deleteAll();
+
+        assertFalse(Files.exists(tempDir.resolve("archivos_adjuntos.borrando")));
+    }
+
+    @Test
+    void testAdjuntoConDiagonalInvertidaEnElNombreSeEncuentraDespues() throws Exception {
+        // Solo macOS y Linux permiten "\" dentro de un nombre de archivo
+        Assumptions.assumeFalse(System.getProperty("os.name").toLowerCase().contains("win"));
+        Evidencia registro = registroEnSeguimiento();
+        evidenciaService.updateTracking(registro, List.of(crearPdf("notas\\2026.pdf")), null);
+
+        Documento adjunto = evidenciaService.findById(registro.getIdEvidencia()).orElseThrow().getDocumentos().get(0);
+        assertEquals("notas\\2026.pdf", adjunto.getNombreOriginal());
+        assertTrue(Files.isRegularFile(documentoService.resolveFile(adjunto)));
     }
 
     @Test

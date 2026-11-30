@@ -4,6 +4,7 @@ import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseMotionAdapter;
+import java.nio.file.Path;
 import java.sql.SQLException;
 import java.text.Normalizer;
 import java.util.ArrayList;
@@ -25,6 +26,7 @@ import mx.unison.assistant.model.Fechas;
 import mx.unison.assistant.model.Periodo;
 import mx.unison.assistant.service.AppServices;
 import mx.unison.assistant.service.EvidenciaService.ResumenIndicadores;
+import mx.unison.assistant.ui.common.ConcentradoExport;
 import mx.unison.assistant.ui.common.PageHeader;
 import mx.unison.assistant.ui.common.StatsBar;
 import mx.unison.assistant.ui.common.StatusBadge;
@@ -59,6 +61,7 @@ public class SeguimientoView extends JPanel {
     // true cuando el usuario ya eligió un año o semestre; antes de eso la vista sigue a los datos
     boolean periodChosenByUser = false;
     Runnable onDataChanged;
+    JButton generateSummaryButton;
 
     public SeguimientoView(AppServices services) {
         this.services = services;
@@ -70,7 +73,8 @@ public class SeguimientoView extends JPanel {
         Ui.applyViewStyle(mainArea);
 
         PageHeader header = new PageHeader("Seguimiento de evidencias");
-        header.addAction(Ui.primaryButton("Generar Concentrado", () -> onGenerateSummary()));
+        generateSummaryButton = Ui.primaryButton("Generar Concentrado", () -> onGenerateSummary());
+        header.addAction(generateSummaryButton);
 
         // Toolbar, StatsBar y pestañas en filas separadas para que no se encimen al abrir Filtros a 1024 px
         JPanel controls = new JPanel();
@@ -546,10 +550,7 @@ public class SeguimientoView extends JPanel {
         if (criteria.maxScore() != null && item.getPuntajeOpcion() > criteria.maxScore()) {
             return false;
         }
-        if ("Con archivos".equals(criteria.fileCount()) && docs.isEmpty()) {
-            return false;
-        }
-        if ("Sin archivos".equals(criteria.fileCount()) && !docs.isEmpty()) {
+        if (!matchesFileCount(docs.size(), criteria.fileCount())) {
             return false;
         }
         if (!FiltrosPanel.ALL.equals(criteria.fileType()) && !hasFileWithExtension(docs, criteria.fileType())) {
@@ -572,6 +573,17 @@ public class SeguimientoView extends JPanel {
             }
         }
         return withoutAccents.toString().toLowerCase(Locale.ROOT);
+    }
+
+    // "Cualquiera" deja pasar todo; "5 o más" acepta 5 o más; un número pide esa cantidad exacta
+    static boolean matchesFileCount(int fileCount, String selectedCount) {
+        if (selectedCount == null || FiltrosPanel.ANY_FILE_COUNT.equals(selectedCount)) {
+            return true;
+        }
+        if (FiltrosPanel.FIVE_OR_MORE_FILES.equals(selectedCount)) {
+            return fileCount >= 5;
+        }
+        return fileCount == Integer.parseInt(selectedCount);
     }
 
     private static boolean hasFileWithExtension(List<Documento> docs, String extension) {
@@ -625,7 +637,58 @@ public class SeguimientoView extends JPanel {
         }
     }
 
+    // Concentrado del periodo (RF-16): un PDF con las evidencias entregadas del semestre seleccionado
+    // y un ZIP con sus adjuntos
     public void onGenerateSummary() {
-        Ui.info(this, "Generar Concentrado", "Se generará el concentrado del periodo seleccionado (PDF + ZIP de adjuntos).");
+        String period = selectedSemesterKey;
+        if (period == null || period.isBlank() || FiltrosPanel.ALL.equals(period)) {
+            Ui.info(this, "Generar Concentrado", "Selecciona un semestre para generar su concentrado.");
+            return;
+        }
+
+        List<Evidencia> deliveredEvidences;
+        try {
+            deliveredEvidences = services.reportes.getPeriodSummary(period);
+        } catch (SQLException e) {
+            e.printStackTrace();
+            JOptionPane.showMessageDialog(this,
+                "No se pudieron cargar las evidencias del periodo " + period + ". Intenta de nuevo.",
+                "Error", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+        if (deliveredEvidences.isEmpty()) {
+            boolean proceed = Ui.confirm(
+                this,
+                "El concentrado del periodo " + period + " está vacío: no hay evidencias en estatus \"Entregado\".\n"
+                    + "¿Deseas exportarlo de todos modos?"
+            );
+            if (!proceed) {
+                return;
+            }
+        }
+
+        Path pdfPath = ConcentradoExport.askPdfDestination(
+            this, "Guardar concentrado del periodo (PDF + ZIP de adjuntos)", "concentrado_" + period + ".pdf");
+        if (pdfPath == null) {
+            return;
+        }
+
+        setSummaryRunning(true);
+        ConcentradoExport.runInBackground(
+            this,
+            "el concentrado del periodo " + period,
+            () -> services.reportes.exportPeriodSummary(period, pdfPath),
+            () -> setSummaryRunning(false)
+        );
+    }
+
+    // Mientras se genera el concentrado no se puede iniciar otro
+    private void setSummaryRunning(boolean running) {
+        generateSummaryButton.setEnabled(!running);
+        if (running) {
+            setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+        } else {
+            setCursor(Cursor.getDefaultCursor());
+        }
     }
 }
