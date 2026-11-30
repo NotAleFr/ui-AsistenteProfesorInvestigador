@@ -220,24 +220,18 @@ public class DocumentoService {
         return resolvedFolder;
     }
 
-    /**
-     * Borra la carpeta de adjuntos completa con todas sus subcarpetas (RF-23).
-     * Las subcarpetas se vuelven a crear al adjuntar el siguiente archivo.
-     *
-     * @throws IOException si algún archivo no se pudo borrar.
-     */
     // Restablecer todo (RF-23), paso 1: aparta la carpeta de adjuntos renombrándola.
     // Si un adjunto está abierto en otro programa, Windows no deja renombrar y no se toca nada.
     // Regresa la carpeta apartada, o null si no había adjuntos.
     public Path moveAllFilesAside() throws IOException {
         Path attachmentsDir = Paths.get(baseAttachmentsPath).toAbsolutePath().normalize();
-        if (!Files.exists(attachmentsDir, LinkOption.NOFOLLOW_LINKS)) {
-            return null;
-        }
         Path asideDir = attachmentsDir.resolveSibling(attachmentsDir.getFileName() + ASIDE_FOLDER_SUFFIX);
-        // Restos de un intento anterior que no se terminó de borrar
+        // Restos de un intento anterior que no se terminó de borrar (aunque archivos_adjuntos ya no exista)
         if (Files.exists(asideDir, LinkOption.NOFOLLOW_LINKS)) {
             deleteFolder(asideDir.toFile());
+        }
+        if (!Files.exists(attachmentsDir, LinkOption.NOFOLLOW_LINKS)) {
+            return null;
         }
         Files.move(attachmentsDir, asideDir);
         return asideDir;

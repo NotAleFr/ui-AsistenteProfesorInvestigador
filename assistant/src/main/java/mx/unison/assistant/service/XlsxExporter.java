@@ -244,12 +244,20 @@ public class XlsxExporter {
     }
 
     private void saveWorkbook(Workbook workbook, Path outputFile) throws IOException {
-        Path parentDirectory = outputFile.toAbsolutePath().getParent();
+        Path absoluteOutput = outputFile.toAbsolutePath().normalize();
+        Path parentDirectory = absoluteOutput.getParent();
         if (parentDirectory != null) {
             Files.createDirectories(parentDirectory);
         }
-        try (OutputStream outputStream = Files.newOutputStream(outputFile)) {
-            workbook.write(outputStream);
+        // Temporal + reemplazo: si el destino es un enlace simbólico, se reemplaza el enlace y no su destino
+        Path tempFile = Files.createTempFile(parentDirectory, "reporte-xlsx-", ".tmp");
+        try {
+            try (OutputStream outputStream = Files.newOutputStream(tempFile)) {
+                workbook.write(outputStream);
+            }
+            Files.move(tempFile, absoluteOutput, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(tempFile);
         }
     }
 

@@ -501,14 +501,9 @@ public class SeguimientoDialog extends JDialog {
             }
 
             // Valores por defecto de la Tabla 3 (RF-14): inicio = hoy,
-            // fin = último día del periodo escolar actual
-            String startScreen;
-            if (ev.getFechaInicio() != null && !ev.getFechaInicio().isBlank()) {
-                startScreen = Fechas.toScreen(ev.getFechaInicio());
-            } else {
-                startScreen = Fechas.toScreen(LocalDate.now());
-            }
-            startDateField.setText(startScreen);
+            // fin = último día del periodo escolar actual. Si ya había fin pasado sin inicio,
+            // el inicio queda vacío para no bloquear el guardado.
+            startDateField.setText(defaultStartDateText(ev.getFechaInicio(), ev.getFechaFinalizacion(), LocalDate.now()));
 
             String dueScreen;
             if (ev.getFechaFinalizacion() != null && !ev.getFechaFinalizacion().isBlank()) {
@@ -529,6 +524,22 @@ public class SeguimientoDialog extends JDialog {
         } finally {
             populating = false;
         }
+    }
+
+    static String defaultStartDateText(String startIso, String dueIso, LocalDate today) {
+        if (startIso != null && !startIso.isBlank()) {
+            return Fechas.toScreen(startIso);
+        }
+        if (dueIso != null && !dueIso.isBlank()) {
+            try {
+                if (LocalDate.parse(dueIso.trim()).isBefore(today)) {
+                    return "";
+                }
+            } catch (java.time.format.DateTimeParseException ignored) {
+                // Si la fecha guardada no está en ISO, se deja el valor por defecto
+            }
+        }
+        return Fechas.toScreen(today);
     }
 
     public boolean isSaved() {

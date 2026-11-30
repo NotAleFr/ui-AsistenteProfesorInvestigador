@@ -641,7 +641,7 @@ public class SeguimientoView extends JPanel {
     // y un ZIP con sus adjuntos
     public void onGenerateSummary() {
         String period = selectedSemesterKey;
-        if (period == null || period.isBlank()) {
+        if (period == null || period.isBlank() || FiltrosPanel.ALL.equals(period)) {
             Ui.info(this, "Generar Concentrado", "Selecciona un semestre para generar su concentrado.");
             return;
         }

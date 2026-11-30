@@ -226,7 +226,7 @@ public class ReporteService {
         Path pdfBackup = moveExistingToBackup(pdfFile);
         try {
             Files.move(tempPdfFile, pdfFile);
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             restoreBackup(pdfBackup, pdfFile, e);
             throw e;
         }
@@ -234,13 +234,13 @@ public class ReporteService {
         Path zipBackup;
         try {
             zipBackup = moveExistingToBackup(zipFile);
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             undoPublishedFile(pdfFile, pdfBackup, e);
             throw e;
         }
         try {
             Files.move(tempZipFile, zipFile);
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             restoreBackup(zipBackup, zipFile, e);
             undoPublishedFile(pdfFile, pdfBackup, e);
             throw e;
@@ -272,7 +272,7 @@ public class ReporteService {
         return backupFile;
     }
 
-    private static void undoPublishedFile(Path publishedFile, Path backupFile, IOException originalError) {
+    private static void undoPublishedFile(Path publishedFile, Path backupFile, Exception originalError) {
         try {
             Files.deleteIfExists(publishedFile);
         } catch (IOException cleanupError) {
@@ -281,7 +281,7 @@ public class ReporteService {
         restoreBackup(backupFile, publishedFile, originalError);
     }
 
-    private static void restoreBackup(Path backupFile, Path originalFile, IOException originalError) {
+    private static void restoreBackup(Path backupFile, Path originalFile, Exception originalError) {
         if (backupFile == null) {
             return;
         }

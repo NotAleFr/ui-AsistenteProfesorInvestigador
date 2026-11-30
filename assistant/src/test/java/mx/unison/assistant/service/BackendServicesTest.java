@@ -811,6 +811,18 @@ class BackendServicesTest {
     }
 
     @Test
+    void testRestablecerTodoLimpiaCarpetaBorrandoDeIntentoAnterior() throws Exception {
+        Path leftoverAsideDir = tempDir.resolve("archivos_adjuntos.borrando").resolve("otros");
+        Files.createDirectories(leftoverAsideDir);
+        Files.writeString(leftoverAsideDir.resolve("pendiente.pdf"), "resto");
+        assertFalse(Files.exists(tempDir.resolve("archivos_adjuntos")));
+
+        ajustesService.deleteAll();
+
+        assertFalse(Files.exists(tempDir.resolve("archivos_adjuntos.borrando")));
+    }
+
+    @Test
     void testAdjuntoConDiagonalInvertidaEnElNombreSeEncuentraDespues() throws Exception {
         // Solo macOS y Linux permiten "\" dentro de un nombre de archivo
         Assumptions.assumeFalse(System.getProperty("os.name").toLowerCase().contains("win"));
