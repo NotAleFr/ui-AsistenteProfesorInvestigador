@@ -500,8 +500,8 @@ public class SeguimientoDialog extends JDialog {
                 }
             }
 
-            // Valores por defecto de la Tabla 3 (RF-14): inicio = hoy,
-            // fin = último día del periodo escolar actual. Si ya había fin pasado sin inicio,
+            // Valores por defecto de la Tabla 3 (RF-14): el inicio es hoy y
+            // el fin es el último día del periodo escolar actual. Si ya había un fin pasado sin inicio,
             // el inicio queda vacío para no bloquear el guardado.
             startDateField.setText(defaultStartDateText(ev.getFechaInicio(), ev.getFechaFinalizacion(), LocalDate.now()));
 

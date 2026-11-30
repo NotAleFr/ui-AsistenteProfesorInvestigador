@@ -2,7 +2,7 @@ package mx.unison.assistant.model;
 
 import java.nio.file.Path;
 
-// Los dos archivos que deja la exportación de un concentrado (anual RF-18 o de periodo RF-16): el PDF y el ZIP de adjuntos
+// El PDF y el ZIP de adjuntos que deja la exportación de un concentrado, anual (RF-18) o de periodo (RF-16)
 public class ArchivosConcentrado {
 
     private final Path archivoPdf;

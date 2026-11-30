@@ -12,7 +12,7 @@ import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
-// Comprime los adjuntos del reporte anual en un .zip (RF-18)
+// Comprime los adjuntos de un concentrado en un .zip (RF-16 y RF-18)
 class ZipExporter {
 
     static final int MAX_FOLDER_NAME_LENGTH = 60;
@@ -26,7 +26,7 @@ class ZipExporter {
     // COM1-COM9 y LPT1-LPT9; Windows también reserva los superíndices ¹ ² ³
     private static final String RESERVED_PORT_DIGITS = "123456789¹²³";
 
-    // entries: nombre dentro del zip (con "/") -> archivo en disco
+    // entries: cada nombre dentro del zip, separado con "/", y su archivo en disco
     void writeZip(Map<String, Path> entries, Path zipFile) throws IOException {
         Path parentDirectory = zipFile.toAbsolutePath().getParent();
         if (parentDirectory != null) {
@@ -133,7 +133,7 @@ class ZipExporter {
         return text.substring(0, endIndex);
     }
 
-    // CON.pdf -> CON_.pdf: Windows revisa la parte antes del primer punto
+    // CON.pdf se vuelve CON_.pdf porque Windows revisa la parte antes del primer punto
     private static String avoidReservedName(String name) {
         int firstDotIndex = name.indexOf('.');
         String firstPart = name;

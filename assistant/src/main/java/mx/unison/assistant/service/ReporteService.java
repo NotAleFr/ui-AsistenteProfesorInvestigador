@@ -144,7 +144,7 @@ public class ReporteService {
         return new ArchivosConcentrado(pdfFile, zipFile);
     }
 
-    // reporte.pdf -> reporte_adjuntos.zip en la misma carpeta
+    // Para reporte.pdf regresa reporte_adjuntos.zip en la misma carpeta
     public static Path zipPathFor(Path pdfFile) {
         Path normalizedPdfFile = normalizePdfPath(pdfFile);
         String pdfFileName = normalizedPdfFile.getFileName().toString();
@@ -215,7 +215,7 @@ public class ReporteService {
         return attachmentFile;
     }
 
-    // Prefijo corto: un nombre de reporte largo no debe volver demasiado largo el temporal
+    // Prefijo corto para que un nombre de reporte largo no alargue de más el nombre del temporal
     private static Path createTempFileNextTo(Path finalFile) throws IOException {
         return Files.createTempFile(finalFile.getParent(), TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX);
     }

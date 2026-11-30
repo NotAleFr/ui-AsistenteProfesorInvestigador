@@ -26,7 +26,7 @@ import mx.unison.assistant.model.Documento;
 import mx.unison.assistant.model.Evidencia;
 import mx.unison.assistant.model.Fechas;
 
-// Genera el PDF del concentrado anual de evidencias entregadas (RF-18)
+// Genera el PDF del concentrado de evidencias entregadas, anual (RF-18) o de periodo (RF-16)
 class PdfExporter {
 
     // Inter viene en flatlaf-fonts-inter; se incrusta para mostrar acentos, ñ y otros alfabetos
