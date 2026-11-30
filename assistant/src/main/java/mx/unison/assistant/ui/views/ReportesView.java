@@ -161,18 +161,14 @@ public class ReportesView extends JPanel {
         reportSubtitle.putClientProperty("FlatLaf.style", "font: semibold, size: 15");
         reportSubtitle.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JPanel metaRow = new JPanel(new GridLayout(2, 2, 16, 6));
+        JPanel metaRow = new JPanel(new BorderLayout());
         metaRow.setOpaque(false);
         metaRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         metaRow.setBorder(BorderFactory.createCompoundBorder(
             BorderFactory.createMatteBorder(1, 0, 1, 0, UIManager.getColor("Panel.borderColor")),
             BorderFactory.createEmptyBorder(10, 0, 10, 0)
         ));
-        metaRow.add(new JLabel("<html><b>Académico:</b> Dra. Mery Helen Pesantes Espinoza</html>"));
-        metaRow.add(new JLabel("<html><b>Formato:</b> Anexo 5 — Reglamento PEDPD</html>"));
-        metaRow.add(new JLabel("<html><b>Categoría:</b> Profesor-Investigador Titular</html>"));
-        // Celda vacía: la segunda fila solo lleva Categoría
-        metaRow.add(new JLabel());
+        metaRow.add(new JLabel("<html><b>Académico:</b> Dra. Mery Helen Pesantes Espinoza</html>"), BorderLayout.WEST);
 
         docHeader.add(uniLabel);
         docHeader.add(Box.createVerticalStrut(16));

@@ -39,13 +39,13 @@ public class AjustesView extends JPanel {
 
         list.add(createOptionRow(
             "Restaurar catálogo por defecto",
-            "Esta opción establecerá las tablas Categoría, TipoEvidencia, Opción y Estatus exactamente a los valores originales del Reglamento PEDPD.",
+            "Restaura el catálogo de la base de datos a los valores originales del Reglamento PEDPD sin borrar tus planes ni evidencias.",
             Ui.secondaryButton("Restaurar catálogo", () -> onRestoreCatalog())
         ));
         list.add(Box.createVerticalStrut(20));
         list.add(createOptionRow(
             "Restablecer y eliminar toda la información del sistema",
-            "Esta opción eliminará todas las evidencias, registros y archivos adjuntos, y restaurará las tablas a un estado limpio de fábrica.",
+            "Elimina todos tus planes, evidencias y archivos adjuntos, y deja la base de datos en su estado inicial.",
             Ui.dangerButton("Restablecer todo", () -> onDeleteAll())
         ));
 

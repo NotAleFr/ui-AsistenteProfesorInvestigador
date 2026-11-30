@@ -123,15 +123,17 @@ class ReporteServiceTest {
             assertEquals("Reporte Anual 2026", sheet.getSheetName());
             assertEquals("UNIVERSIDAD DE SONORA", sheet.getRow(0).getCell(0).getStringCellValue());
             assertTrue(sheet.getRow(2).getCell(0).getStringCellValue().contains("2026"));
+            assertNull(sheet.getPaneInformation());
+            assertNull(sheet.getRow(5));
 
-            Row headerRow = sheet.getRow(7);
+            Row headerRow = sheet.getRow(6);
             assertEquals("Categoría", headerRow.getCell(0).getStringCellValue());
             assertEquals("Título", headerRow.getCell(1).getStringCellValue());
             assertEquals("Criterio", headerRow.getCell(3).getStringCellValue());
             assertEquals("Puntaje", headerRow.getCell(5).getStringCellValue());
             assertEquals("Documentos", headerRow.getCell(6).getStringCellValue());
 
-            Row firstRow = sheet.getRow(8);
+            Row firstRow = sheet.getRow(7);
             assertEquals("Evaluación académica año 2026", firstRow.getCell(1).getStringCellValue());
             assertEquals("2026-1", firstRow.getCell(4).getStringCellValue());
             assertEquals(CellType.NUMERIC, firstRow.getCell(5).getCellType());
@@ -141,15 +143,15 @@ class ReporteServiceTest {
             assertTrue(docsCell.contains("constancia_evaluación.pdf"));
             assertTrue(docsCell.contains("evidencia_ñ.jpg"));
 
-            Row secondRow = sheet.getRow(9);
+            Row secondRow = sheet.getRow(8);
             assertEquals("Revisión de plan de estudios", secondRow.getCell(1).getStringCellValue());
             assertEquals("Sin archivos", secondRow.getCell(6).getStringCellValue());
 
-            Row totalRow = sheet.getRow(10);
+            Row totalRow = sheet.getRow(9);
             assertEquals("Puntaje de referencia", totalRow.getCell(0).getStringCellValue());
             Cell formulaCell = totalRow.getCell(5);
             assertEquals(CellType.FORMULA, formulaCell.getCellType());
-            assertEquals("SUM(F9:F10)", formulaCell.getCellFormula());
+            assertEquals("SUM(F8:F9)", formulaCell.getCellFormula());
         }
     }
 
@@ -163,9 +165,9 @@ class ReporteServiceTest {
              XSSFWorkbook workbook = new XSSFWorkbook(inputStream)) {
             Sheet sheet = workbook.getSheetAt(0);
             assertEquals("Reporte Anual 2024", sheet.getSheetName());
-            String notice = sheet.getRow(8).getCell(0).getStringCellValue();
+            String notice = sheet.getRow(7).getCell(0).getStringCellValue();
             assertTrue(notice.contains("No hay evidencias"));
-            assertNull(sheet.getRow(9));
+            assertNull(sheet.getRow(8));
         }
     }
 
@@ -182,8 +184,8 @@ class ReporteServiceTest {
              XSSFWorkbook workbook = new XSSFWorkbook(inputStream)) {
             Sheet sheet = workbook.getSheetAt(0);
             assertEquals("Concentrado 2026-1", sheet.getSheetName());
-            assertEquals("Actividad semestre 1", sheet.getRow(8).getCell(1).getStringCellValue());
-            assertEquals("Puntaje de referencia", sheet.getRow(9).getCell(0).getStringCellValue());
+            assertEquals("Actividad semestre 1", sheet.getRow(7).getCell(1).getStringCellValue());
+            assertEquals("Puntaje de referencia", sheet.getRow(8).getCell(0).getStringCellValue());
         }
     }
 

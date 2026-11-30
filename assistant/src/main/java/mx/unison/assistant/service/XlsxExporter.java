@@ -28,8 +28,6 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
  */
 public class XlsxExporter {
 
-    private static final String ANNUAL_FORMAT_LABEL = "Anexo 5 — Reglamento PEDPD";
-    private static final String PERIOD_FORMAT_LABEL = "Concentrado semestral de evidencias";
     private static final String EMPTY_REPORT_MESSAGE = "No hay evidencias en estatus Entregado para este periodo.";
 
     private static final String[] TABLE_COLUMNS = {
@@ -43,18 +41,17 @@ public class XlsxExporter {
     };
 
     private static final int SCORE_COLUMN_INDEX = 5;
-    private static final int HEADER_ROW_INDEX = 7;
+    private static final int HEADER_ROW_INDEX = 6;
     private static final int FIRST_DATA_ROW_INDEX = HEADER_ROW_INDEX + 1;
     private static final int[] MIN_COLUMN_CHARS = { 20, 28, 28, 24, 12, 12, 26 };
     private static final int[] MAX_COLUMN_CHARS = { 30, 44, 42, 36, 14, 14, 48 };
 
-    private record ReportSpec(String sheetName, String subtitle, String formatLabel) {}
+    private record ReportSpec(String sheetName, String subtitle) {}
 
     public void writeAnnualReport(int year, List<Evidencia> deliveredEvidences, Path outputFile) throws IOException {
         ReportSpec reportSpec = new ReportSpec(
                 "Reporte Anual " + year,
-                "Informe anual de las actividades académicas para el año escolar " + year,
-                ANNUAL_FORMAT_LABEL
+                "Informe anual de las actividades académicas para el año escolar " + year
         );
         writeWorkbook(reportSpec, deliveredEvidences, outputFile);
     }
@@ -63,8 +60,7 @@ public class XlsxExporter {
             throws IOException {
         ReportSpec reportSpec = new ReportSpec(
                 "Concentrado " + sanitizeSheetSegment(period),
-                "Concentrado de evidencias entregadas para el periodo " + period,
-                PERIOD_FORMAT_LABEL
+                "Concentrado de evidencias entregadas para el periodo " + period
         );
         writeWorkbook(reportSpec, deliveredEvidences, outputFile);
     }
@@ -84,7 +80,6 @@ public class XlsxExporter {
             writeTableHeader(sheet, styles);
             writeEvidenceRows(sheet, styles, rows);
             applyColumnWidths(sheet, rows);
-            sheet.createFreezePane(0, FIRST_DATA_ROW_INDEX);
 
             saveWorkbook(workbook, outputFile);
         }
@@ -97,8 +92,11 @@ public class XlsxExporter {
         writeMergedBannerRow(sheet, 1, 18, ReportHeader.FACULTY_LINE, styles.metaValue, lastColumnIndex);
         writeMergedBannerRow(sheet, 2, 20, reportSpec.subtitle(), styles.subtitle, lastColumnIndex);
 
-        writeMetadataRow(sheet, styles, 4, "Académico:", ReportHeader.ACADEMIC_NAME, "Formato:", reportSpec.formatLabel());
-        writeMetadataRow(sheet, styles, 5, "Categoría:", ReportHeader.ACADEMIC_CATEGORY, null, null);
+        Row academicRow = sheet.createRow(4);
+        academicRow.setHeightInPoints(18);
+        writeTextCell(academicRow, 0, "Académico:", styles.metaLabel);
+        writeTextCell(academicRow, 1, ReportHeader.ACADEMIC_NAME, styles.metaValue);
+        sheet.addMergedRegion(new CellRangeAddress(4, 4, 1, lastColumnIndex));
     }
 
     private void writeMergedBannerRow(
@@ -114,30 +112,6 @@ public class XlsxExporter {
         cell.setCellValue(text);
         cell.setCellStyle(style);
         sheet.addMergedRegion(new CellRangeAddress(rowIndex, rowIndex, 0, lastColumnIndex));
-    }
-
-    private void writeMetadataRow(
-            Sheet sheet,
-            SheetStyles styles,
-            int rowIndex,
-            String leftLabel,
-            String leftValue,
-            String rightLabel,
-            String rightValue) {
-        Row row = sheet.createRow(rowIndex);
-        row.setHeightInPoints(18);
-
-        writeTextCell(row, 0, leftLabel, styles.metaLabel);
-        writeTextCell(row, 1, leftValue, styles.metaValue);
-        sheet.addMergedRegion(new CellRangeAddress(rowIndex, rowIndex, 1, 2));
-
-        // La fila de Categoría no lleva dato a la derecha
-        if (rightLabel == null) {
-            return;
-        }
-        writeTextCell(row, 3, rightLabel, styles.metaLabel);
-        writeTextCell(row, 4, rightValue, styles.metaValue);
-        sheet.addMergedRegion(new CellRangeAddress(rowIndex, rowIndex, 4, TABLE_COLUMNS.length - 1));
     }
 
     private void writeTableHeader(Sheet sheet, SheetStyles styles) {

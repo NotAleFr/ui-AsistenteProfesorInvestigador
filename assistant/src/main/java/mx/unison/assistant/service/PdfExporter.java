@@ -34,8 +34,6 @@ class PdfExporter {
     private static final String REGULAR_FONT_FILE = "Inter-Regular.otf";
     private static final String BOLD_FONT_FILE = "Inter-SemiBold.otf";
 
-    private static final String ANNUAL_FORMAT_LABEL = "Concentrado anual de evidencias";
-    private static final String PERIOD_FORMAT_LABEL = "Concentrado de evidencias del periodo";
     private static final String TOTAL_LABEL = "Puntaje de referencia";
     private static final int MAX_LISTED_TEXT_PROBLEMS = 5;
 
@@ -70,7 +68,6 @@ class PdfExporter {
     static ReportTexts annualReportTexts(int year) {
         return new ReportTexts(
                 "Concentrado anual de evidencias entregadas del año " + year,
-                ANNUAL_FORMAT_LABEL,
                 "No hay evidencias en estatus Entregado para este año.");
     }
 
@@ -78,7 +75,6 @@ class PdfExporter {
     static ReportTexts periodSummaryTexts(String period) {
         return new ReportTexts(
                 "Concentrado de evidencias entregadas del periodo " + period,
-                PERIOD_FORMAT_LABEL,
                 "No hay evidencias en estatus Entregado para este periodo.");
     }
 
@@ -127,21 +123,11 @@ class PdfExporter {
         subtitleParagraph.setSpacingAfter(6);
         document.add(subtitleParagraph);
 
-        PdfPTable metadataTable = new PdfPTable(new float[] { 1, 3, 1, 3 });
-        metadataTable.setWidthPercentage(100);
-        metadataTable.setSpacingAfter(10);
-        // Como en el diseño: Académico arriba y Categoría abajo, Formato a la derecha
-        addMetadataPair(metadataTable, "Académico:", ReportHeader.ACADEMIC_NAME, fonts);
-        addMetadataPair(metadataTable, "Formato:", texts.formatLabel, fonts);
-        addMetadataPair(metadataTable, "Categoría:", ReportHeader.ACADEMIC_CATEGORY, fonts);
-        // Rellena la fila incompleta para que la tabla no la descarte
-        metadataTable.completeRow();
-        document.add(metadataTable);
-    }
-
-    private void addMetadataPair(PdfPTable table, String label, String value, ReportFonts fonts) {
-        table.addCell(createPlainCell(label, fonts.bold));
-        table.addCell(createPlainCell(value, fonts.body));
+        Paragraph academicParagraph = new Paragraph();
+        academicParagraph.add(new Phrase("Académico: ", fonts.bold));
+        academicParagraph.add(new Phrase(ReportHeader.ACADEMIC_NAME, fonts.body));
+        academicParagraph.setSpacingAfter(10);
+        document.add(academicParagraph);
     }
 
     private PdfPTable createEvidenceTable(List<Evidencia> rows, String emptyMessage, ReportFonts fonts) {
@@ -282,13 +268,6 @@ class PdfExporter {
         return cell;
     }
 
-    private static PdfPCell createPlainCell(String text, Font font) {
-        PdfPCell cell = new PdfPCell(new Phrase(text, font));
-        cell.setBorder(Rectangle.NO_BORDER);
-        cell.setPadding(2);
-        return cell;
-    }
-
     private static String formatDates(String startDate, String endDate) {
         String startText = Fechas.toScreen(startDate);
         String endText = Fechas.toScreen(endDate);
@@ -340,12 +319,10 @@ class PdfExporter {
     // Los textos que cambian entre el concentrado anual y el de periodo
     static final class ReportTexts {
         final String subtitle;
-        final String formatLabel;
         final String emptyMessage;
 
-        ReportTexts(String subtitle, String formatLabel, String emptyMessage) {
+        ReportTexts(String subtitle, String emptyMessage) {
             this.subtitle = subtitle;
-            this.formatLabel = formatLabel;
             this.emptyMessage = emptyMessage;
         }
     }
