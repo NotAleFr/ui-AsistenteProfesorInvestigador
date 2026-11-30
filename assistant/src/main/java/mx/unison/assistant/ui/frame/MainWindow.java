@@ -16,6 +16,7 @@ public class MainWindow {
     JPanel content = new JPanel(cards);
     PlanAcademicoView planView;
     SeguimientoView seguimientoView;
+    ReportesView reportesView;
     AlertasPanel alertasPanel;
     JLayeredPane centerLayers = new JLayeredPane() {
         @Override
@@ -33,7 +34,7 @@ public class MainWindow {
 
         planView = new PlanAcademicoView(services);
         seguimientoView = new SeguimientoView(services);
-        ReportesView reportesView = new ReportesView();
+        reportesView = new ReportesView(services);
         AjustesView ajustesView = new AjustesView(services);
 
         content.add(planView, Section.ACADEMIC_PLAN.name());
@@ -52,16 +53,19 @@ public class MainWindow {
 
         planView.setOnDataChanged(() -> {
             seguimientoView.reload();
+            reportesView.reload();
             alertasPanel.refresh();
         });
         // Plan Académico también se recarga para no editar después una copia vieja del registro
         seguimientoView.setOnDataChanged(() -> {
             planView.reload();
+            reportesView.reload();
             alertasPanel.refresh();
         });
         ajustesView.setOnDataChanged(() -> {
             planView.reload();
             seguimientoView.reload();
+            reportesView.reload();
             alertasPanel.refresh();
         });
 

@@ -1,25 +1,47 @@
 package mx.unison.assistant.ui.views;
 
 import java.awt.*;
+import java.io.File;
+import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.SQLException;
+import java.time.Year;
+import java.util.List;
+import java.util.concurrent.ExecutionException;
 import javax.swing.*;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.DefaultTableModel;
 
+import mx.unison.assistant.model.Evidencia;
+import mx.unison.assistant.service.AppServices;
+import mx.unison.assistant.service.ReporteService;
 import mx.unison.assistant.ui.common.PageHeader;
-import mx.unison.assistant.ui.common.SampleData;
 import mx.unison.assistant.ui.common.Ui;
 
 public class ReportesView extends JPanel {
 
-    JComboBox<String> yearCombo = new JComboBox<>(SampleData.getYears());
-    JLabel reportSubtitle = new JLabel();
-    DefaultTableModel previewModel;
-    int selectedYear = Integer.parseInt(SampleData.getYears()[0]);
+    private final AppServices services;
 
-    public ReportesView() {
+    private final JComboBox<Integer> yearCombo = new JComboBox<>();
+    private final JLabel reportSubtitle = new JLabel();
+    private final JLabel emptyNoticeLabel = new JLabel();
+    private final JButton exportExcelButton;
+
+    private DefaultTableModel previewModel;
+    private int selectedYear = Year.now().getValue();
+    private List<Evidencia> currentEvidences = List.of();
+    private boolean updatingYearCombo;
+
+    public ReportesView(AppServices services) {
+        this.services = services;
         setLayout(new BorderLayout());
         Ui.applyViewStyle(this);
 
+        exportExcelButton = Ui.secondaryButton("Exportar Excel (.xlsx)", () -> onExportExcel());
+
         PageHeader header = new PageHeader("Reporte de evidencia anual");
+        header.addAction(exportExcelButton);
         header.addAction(Ui.primaryButton("Exportar reporte anual", () -> onExport()));
 
         JPanel top = new JPanel(new BorderLayout());
@@ -30,7 +52,37 @@ public class ReportesView extends JPanel {
         add(top, BorderLayout.NORTH);
         add(createReportPreview(), BorderLayout.CENTER);
 
-        loadYear(selectedYear);
+        reload();
+    }
+
+    public void reload() {
+        List<Integer> availableYears = fetchAvailableYears();
+        int targetYear = availableYears.contains(selectedYear) ? selectedYear : availableYears.get(0);
+
+        updatingYearCombo = true;
+        try {
+            yearCombo.removeAllItems();
+            for (Integer year : availableYears) {
+                yearCombo.addItem(year);
+            }
+            yearCombo.setSelectedItem(targetYear);
+        } finally {
+            updatingYearCombo = false;
+        }
+
+        loadYear(targetYear);
+    }
+
+    private List<Integer> fetchAvailableYears() {
+        try {
+            List<Integer> years = services.reportes.listAvailableYears();
+            if (!years.isEmpty()) {
+                return years;
+            }
+        } catch (SQLException e) {
+            showError("No se pudieron cargar los años disponibles: " + e.getMessage());
+        }
+        return List.of(Year.now().getValue());
     }
 
     private JPanel createYearBar() {
@@ -42,7 +94,15 @@ public class ReportesView extends JPanel {
         yearLabel.setForeground(UIManager.getColor("Text.secondaryForeground"));
 
         yearCombo.setPreferredSize(new Dimension(100, 32));
-        yearCombo.addActionListener(e -> loadYear(Integer.parseInt(String.valueOf(yearCombo.getSelectedItem()))));
+        yearCombo.addActionListener(e -> {
+            if (updatingYearCombo) {
+                return;
+            }
+            Integer chosenYear = (Integer) yearCombo.getSelectedItem();
+            if (chosenYear != null) {
+                loadYear(chosenYear);
+            }
+        });
 
         bar.add(yearLabel);
         bar.add(yearCombo);
@@ -123,7 +183,7 @@ public class ReportesView extends JPanel {
         JLabel sectionTitle = new JLabel("Evidencias concluidas (Entregado)");
         sectionTitle.putClientProperty("FlatLaf.style", "font: semibold, size: 14");
 
-        String[] columns = { "Categoría", "Título", "Tipo de actividad", "Periodo", "Puntaje", "Documentos" };
+        String[] columns = { "Categoría", "Título", "Tipo de actividad", "Criterio", "Periodo", "Puntaje", "Documentos" };
         previewModel = new DefaultTableModel(columns, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
@@ -141,24 +201,139 @@ public class ReportesView extends JPanel {
         tableBox.add(table.getTableHeader(), BorderLayout.NORTH);
         tableBox.add(table, BorderLayout.CENTER);
 
+        emptyNoticeLabel.setForeground(UIManager.getColor("Text.secondaryForeground"));
+        emptyNoticeLabel.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
+        emptyNoticeLabel.setVisible(false);
+
         panel.add(sectionTitle, BorderLayout.NORTH);
         panel.add(tableBox, BorderLayout.CENTER);
+        panel.add(emptyNoticeLabel, BorderLayout.SOUTH);
         return panel;
     }
 
-    // Evidencias "Entregado" del año (RF-16). Conectar: ReporteService.getAnnualReport(year)
     public void loadYear(int year) {
         this.selectedYear = year;
         reportSubtitle.setText("Informe anual de las actividades académicas para el año escolar " + year);
 
         previewModel.setRowCount(0);
-        for (Object[] row : SampleData.getAnnualReport(year)) {
-            previewModel.addRow(row);
+        try {
+            currentEvidences = services.reportes.getAnnualReport(year);
+        } catch (SQLException e) {
+            currentEvidences = List.of();
+            showError("No se pudieron cargar las evidencias del año " + year + ": " + e.getMessage());
         }
+
+        for (Evidencia evidence : currentEvidences) {
+            previewModel.addRow(new Object[] {
+                safeText(evidence.getNombreCategoria()),
+                safeText(evidence.getTitulo()),
+                safeText(evidence.getNombreTipoEvidencia()),
+                formatCriterion(evidence.getNombreOpcion()),
+                safeText(evidence.getPeriodo()),
+                formatScore(evidence.getPuntajeOpcion()),
+                ReporteService.formatDocumentsPreview(evidence.getDocumentos())
+            });
+        }
+
+        boolean hasRows = !currentEvidences.isEmpty();
+        emptyNoticeLabel.setText("No hay evidencias en estatus \"Entregado\" para el año " + year + ".");
+        emptyNoticeLabel.setVisible(!hasRows);
     }
 
-    // Conectar: ReporteService.generateAnnualReport(year)
+    public void onExportExcel() {
+        if (currentEvidences.isEmpty()) {
+            boolean proceed = Ui.confirm(
+                this,
+                "El año " + selectedYear + " no tiene evidencias en estatus \"Entregado\".\n"
+                    + "¿Deseas exportar el archivo Excel vacío de todos modos?"
+            );
+            if (!proceed) {
+                return;
+            }
+        }
+
+        Path destinationPath = chooseExcelDestination(selectedYear);
+        if (destinationPath == null) {
+            return;
+        }
+
+        if (Files.exists(destinationPath)
+                && !Ui.confirm(this, "El archivo ya existe:\n" + destinationPath + "\n\n¿Deseas reemplazarlo?")) {
+            return;
+        }
+
+        runExcelExportInBackground(selectedYear, destinationPath);
+    }
+
+    private Path chooseExcelDestination(int year) {
+        JFileChooser fileChooser = new JFileChooser();
+        fileChooser.setDialogTitle("Guardar reporte anual en Excel");
+        fileChooser.setFileFilter(new FileNameExtensionFilter("Libro de Excel (*.xlsx)", "xlsx"));
+        fileChooser.setSelectedFile(new File("reporte_anual_" + year + ".xlsx"));
+
+        int selection = fileChooser.showSaveDialog(this);
+        if (selection != JFileChooser.APPROVE_OPTION) {
+            return null;
+        }
+        return ReporteService.normalizeXlsxPath(fileChooser.getSelectedFile().toPath());
+    }
+
+    private void runExcelExportInBackground(int year, Path destinationPath) {
+        exportExcelButton.setEnabled(false);
+        setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+
+        SwingWorker<Path, Void> exportWorker = new SwingWorker<>() {
+            @Override
+            protected Path doInBackground() throws Exception {
+                return services.reportes.exportAnnualReportXlsx(year, destinationPath);
+            }
+
+            @Override
+            protected void done() {
+                exportExcelButton.setEnabled(true);
+                setCursor(Cursor.getDefaultCursor());
+                try {
+                    Path savedPath = get();
+                    Ui.info(
+                        ReportesView.this,
+                        "Reporte exportado",
+                        "Se guardó el reporte anual en:\n" + savedPath.toAbsolutePath()
+                    );
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    showError("La exportación a Excel fue interrumpida.");
+                } catch (ExecutionException e) {
+                    Throwable cause = e.getCause() != null ? e.getCause() : e;
+                    showError("No se pudo exportar el archivo Excel: " + cause.getMessage());
+                }
+            }
+        };
+        exportWorker.execute();
+    }
+
     public void onExport() {
         Ui.info(this, "Exportar reporte anual", "Se exportará el reporte anual " + selectedYear + " (PDF + ZIP de adjuntos).");
+    }
+
+    private void showError(String message) {
+        JOptionPane.showMessageDialog(this, message, "Error", JOptionPane.ERROR_MESSAGE);
+    }
+
+    private static String safeText(String text) {
+        return text != null ? text : "";
+    }
+
+    private static String formatCriterion(String optionName) {
+        if (optionName == null || optionName.isBlank()) {
+            return "Sin criterio";
+        }
+        return optionName;
+    }
+
+    private static String formatScore(double score) {
+        if (score == Math.rint(score)) {
+            return String.valueOf((long) score);
+        }
+        return BigDecimal.valueOf(score).stripTrailingZeros().toPlainString();
     }
 }
