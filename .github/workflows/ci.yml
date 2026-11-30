@@ -20,7 +20,7 @@ jobs:
       # Si falla un sistema, el otro sigue corriendo
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-14, windows-latest]
     defaults:
       run:
         working-directory: assistant
