@@ -20,7 +20,7 @@ jobs:
       # Si falla un sistema, el otro sigue corriendo
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest, macos-15-intel, windows-latest]
     defaults:
       run:
         working-directory: assistant
@@ -133,7 +133,7 @@ jobs:
         if: runner.os == 'macOS'
         uses: actions/upload-artifact@v7
         with:
-          name: AsistenteProfesor-macos
+          name: AsistenteProfesor-${{ matrix.os }}
           path: assistant/target/jpackage/*.dmg
           if-no-files-found: error
           retention-days: 7
