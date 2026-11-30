@@ -12,20 +12,14 @@ import java.util.concurrent.ExecutionException;
 import javax.swing.*;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.DefaultTableModel;
-import java.sql.SQLException;
-import java.util.Optional;
 
-<<<<<<< HEAD
-import mx.unison.assistant.model.PlanAcademico;
-import mx.unison.assistant.service.AppServices;
-=======
 import mx.unison.assistant.model.Evidencia;
 import mx.unison.assistant.service.AppServices;
 import mx.unison.assistant.service.ReporteService;
->>>>>>> 60c7f69 (feat(ui): conecta ReportesView a la BD y agrega exportacion a Excel)
 import mx.unison.assistant.ui.common.PageHeader;
 import mx.unison.assistant.ui.common.Ui;
 
+public class ReportesView extends JPanel {
 
     private final AppServices services;
 
@@ -42,24 +36,6 @@ import mx.unison.assistant.ui.common.Ui;
     public ReportesView(AppServices services) {
         this.services = services;
         setLayout(new BorderLayout());
-        this.services = services; 
-        this.estaPlanDisponible = false;
-
-        try { 
-            Optional<PlanAcademico> planAcademicoOpt = this.services.planes.getActivoPlanAcademico();
-            if (planAcademicoOpt.isPresent()){
-                this.estaPlanDisponible = true;
-                this.planAExportar = planAcademicoOpt.get();
-                this.idPlanActivo = this.planAExportar.getIdPlanAcademico();
-            } else {
-                Ui.info(this, "Error", "Hubo un error consiguiendo el Plan Activo, verifica que se ha dado de alta un plan");
-                this.estaPlanDisponible = false;
-            }
-            
-        } catch (SQLException sqle) {
-
-        }
-
         Ui.applyViewStyle(this);
 
         exportExcelButton = Ui.secondaryButton("Exportar Excel (.xlsx)", () -> onExportExcel());
@@ -67,7 +43,6 @@ import mx.unison.assistant.ui.common.Ui;
         PageHeader header = new PageHeader("Reporte de evidencia anual");
         header.addAction(exportExcelButton);
         header.addAction(Ui.primaryButton("Exportar reporte anual", () -> onExport()));
-        header.addAction(Ui.secondaryButton("Refrescar Plan", () -> onRefresh())); 
 
         JPanel top = new JPanel(new BorderLayout());
         top.setOpaque(false);
@@ -163,6 +138,7 @@ import mx.unison.assistant.ui.common.Ui;
         JPanel docHeader = new JPanel();
         docHeader.setLayout(new BoxLayout(docHeader, BoxLayout.Y_AXIS));
         docHeader.setOpaque(false);
+
         JTextArea uniLabel = new JTextArea(
             "UNIVERSIDAD DE SONORA\n"
             + "FACULTAD INTERDISCIPLINARIA DE INGENIERÍA · DEPARTAMENTO DE INGENIERÍA INDUSTRIAL\n"

@@ -8,7 +8,6 @@ import mx.unison.assistant.service.AppServices;
 import mx.unison.assistant.ui.common.Ui;
 import mx.unison.assistant.ui.views.*;
 
-
 public class MainWindow {
     
     JFrame frame;

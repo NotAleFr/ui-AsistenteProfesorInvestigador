@@ -20,6 +20,7 @@ public class AppServices {
         EvidenciaDAO evidenciaDAO = new EvidenciaDAO();
         documentos = new DocumentoService();
         alertas = new AlertaService(evidenciaDAO, new AlertaDAO());
+
         catalogo = new CatalogoService(new CatalogoDAO());
         planes = new PlanService(new PlanAcademicoDAO(), evidenciaDAO, documentos, alertas);
         evidencias = new EvidenciaService(evidenciaDAO, documentos, alertas);

@@ -133,17 +133,6 @@ public class PlanService {
             e.printStackTrace();
         }
     }
-    /**
-     * Consigue el Plan activo
-     * @return PlanAcademico
-     * @throws SQLException
-     * TODO: errorHandling 
-     */
-    public Optional<PlanAcademico> getActivoPlanAcademico() throws SQLException {
-        Optional<PlanAcademico> planAcademico = null;
-        planAcademico = planDAO.getPlanActivo_Optional();
-        return planAcademico;
-    } 
 
     // Regresa cuántos adjuntos no se pudieron borrar del disco (por ejemplo, si están abiertos)
     public int deletePlan(int idPlanAcademico) throws SQLException {

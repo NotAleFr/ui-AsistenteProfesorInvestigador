@@ -60,20 +60,6 @@
       <artifactId>sqlite-jdbc</artifactId>
       <version>3.49.1.0</version>
     </dependency>
-
-    <dependency>
-      <groupId>com.github.librepdf</groupId>
-      <artifactId>openpdf</artifactId>
-      <version>3.0.6</version>
-    </dependency>
-
-    <dependency>
-      <groupId>com.github.librepdf</groupId>
-      <artifactId>openpdf-html</artifactId>
-      <version>3.0.6</version>
-    </dependency>
-
-
     <dependency>
       <groupId>org.apache.poi</groupId>
       <artifactId>poi-ooxml</artifactId>
