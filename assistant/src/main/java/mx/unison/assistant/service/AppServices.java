@@ -24,6 +24,6 @@ public class AppServices {
         planes = new PlanService(new PlanAcademicoDAO(), evidenciaDAO, documentos, alertas);
         evidencias = new EvidenciaService(evidenciaDAO, documentos, alertas);
         ajustes = new AjustesService(documentos);
-        reportes = new ReporteService(evidencias, planes);
+        reportes = new ReporteService(evidenciaDAO);
     }
 }

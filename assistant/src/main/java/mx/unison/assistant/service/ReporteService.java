@@ -1,124 +1,132 @@
 package mx.unison.assistant.service;
 
-import org.openpdf.pdf.ITextRenderer;
-import java.io.File;
 import java.io.IOException;
-import java.io.OutputStream;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
-import mx.unison.assistant.data.PlanAcademicoDAO;
+import java.time.Year;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import mx.unison.assistant.data.EvidenciaDAO;
+import mx.unison.assistant.model.Documento;
+import mx.unison.assistant.model.Evidencia;
 
-//plan academico
-//evidencias
-
+/**
+ * Coordina la consulta de evidencias entregadas y la exportación de reportes anuales y por periodo.
+ */
 public class ReporteService {
 
-  private final EvidenciaService evidenciaService;
-  private final PlanService planService; 
-  //turn SQL table into HTML
-  public ReporteService(EvidenciaService evidenciaService, PlanService planService) {
-    this.evidenciaService = evidenciaService;
-    this.planService = planService;
-  }
+    private static final String XLSX_EXTENSION = ".xlsx";
 
+    private final EvidenciaDAO evidenciaDAO;
+    private final XlsxExporter xlsxExporter;
+
+    public ReporteService(EvidenciaDAO evidenciaDAO) {
+        this(evidenciaDAO, new XlsxExporter());
+    }
+
+    public ReporteService(EvidenciaDAO evidenciaDAO, XlsxExporter xlsxExporter) {
+        this.evidenciaDAO = evidenciaDAO;
+        this.xlsxExporter = xlsxExporter;
+    }
+
+    /**
+     * Devuelve las evidencias entregadas de planes activos para el año indicado (RF-17).
+     */
+    public List<Evidencia> getAnnualReport(int year) throws SQLException {
+        return evidenciaDAO.findDeliveredByAnio(year);
+    }
+
+    /**
+     * Devuelve las evidencias entregadas de planes activos para el periodo indicado (RF-16).
+     */
+    public List<Evidencia> getPeriodSummary(String period) throws SQLException {
+        if (period == null || period.isBlank()) {
+            throw new IllegalArgumentException("Selecciona un periodo válido para generar el concentrado.");
+        }
+        return evidenciaDAO.findDeliveredByPeriodo(period.trim());
+    }
+
+    /**
+     * Devuelve los años disponibles en planes activos (más el año actual), del más reciente al más antiguo.
+     */
+    public List<Integer> listAvailableYears() throws SQLException {
+        Set<Integer> uniqueYears = new LinkedHashSet<>();
+        uniqueYears.add(Year.now().getValue());
+        for (Evidencia evidence : evidenciaDAO.findActive()) {
+            if (evidence.getAnio() > 0) {
+                uniqueYears.add(evidence.getAnio());
+            }
+        }
+        List<Integer> sortedYears = new ArrayList<>(uniqueYears);
+        sortedYears.sort(Collections.reverseOrder());
+        return sortedYears;
+    }
+
+    /**
+     * Exporta el reporte anual Anexo 5 en formato Excel (.xlsx).
+     */
+    public Path exportAnnualReportXlsx(int year, Path outputFile) throws SQLException, IOException {
+        Path normalizedFile = normalizeXlsxPath(outputFile);
+        List<Evidencia> deliveredEvidences = getAnnualReport(year);
+        xlsxExporter.writeAnnualReport(year, deliveredEvidences, normalizedFile);
+        return normalizedFile;
+    }
+
+    /**
+     * Exporta el concentrado de evidencias de un periodo en formato Excel (.xlsx).
+     */
+    public Path exportPeriodSummaryXlsx(String period, Path outputFile) throws SQLException, IOException {
+        Path normalizedFile = normalizeXlsxPath(outputFile);
+        List<Evidencia> deliveredEvidences = getPeriodSummary(period);
+        xlsxExporter.writePeriodSummary(period.trim(), deliveredEvidences, normalizedFile);
+        return normalizedFile;
+    }
+
+    /**
+     * Resume los archivos adjuntos para la vista previa tabular (por ejemplo, "2 archivos (.pdf, .jpg)").
+     */
+    public static String formatDocumentsPreview(List<Documento> documents) {
+        if (documents == null || documents.isEmpty()) {
+            return "Sin archivos";
+        }
+        Set<String> extensions = new LinkedHashSet<>();
+        for (Documento document : documents) {
+            String ext = extractExtension(document.getNombreOriginal());
+            if (!ext.isEmpty()) {
+                extensions.add(ext);
+            }
+        }
+        String countLabel = documents.size() == 1 ? "1 archivo" : documents.size() + " archivos";
+        if (extensions.isEmpty()) {
+            return countLabel;
+        }
+        return countLabel + " (" + String.join(", ", extensions) + ")";
+    }
+
+    private static String extractExtension(String fileName) {
+        if (fileName == null || fileName.isBlank()) {
+            return "";
+        }
+        String trimmed = fileName.trim();
+        int dotIndex = trimmed.lastIndexOf('.');
+        if (dotIndex < 0 || dotIndex == trimmed.length() - 1) {
+            return "";
+        }
+        return trimmed.substring(dotIndex).toLowerCase(Locale.ROOT);
+    }
+
+    public static Path normalizeXlsxPath(Path outputFile) {
+        if (outputFile == null) {
+            throw new IllegalArgumentException("Selecciona un archivo de destino para exportar a Excel.");
+        }
+        String fileName = outputFile.getFileName().toString();
+        if (fileName.toLowerCase(Locale.ROOT).endsWith(XLSX_EXTENSION)) {
+            return outputFile;
+        }
+        return outputFile.resolveSibling(fileName + XLSX_EXTENSION);
+    }
 }
-
-
-// Clase para convertir y exportar un HTML a PDF
-class PdfExporter {
-
-  //Creamos la base CSS del PDF que será exportado, en una hoja tamaño carta.
-  private static final String CSS_de_pagina_PDF = """
-      @page {
-          size: letter;
-          margin: 2cm 1.5cm 2cm 1.5cm;
-          
-          @bottom-right { 
-            content: "Página " counter(page) " de " counter(pages); 
-            font-size: 9px; 
-            color: #666; 
-          }
-      }
-      body { 
-        font-family: Helvetica, Arial, sans-serif; 
-        font-size: 10.5px; 
-        color: #222; 
-      }
-      h1 { 
-        font-size: 16px; 
-        margin: 0 0 6px 0; 
-      }
-      h2 { 
-        font-size: 13px; 
-        margin: 14px 0 6px 0; 
-      }
-      table { 
-        width: 100%; 
-        border-collapse: collapse; 
-        margin-top: 6px; 
-      }
-      th, td { 
-        border: 1px solid #999; 
-        padding: 4px 6px; 
-        text-align: left; 
-        vertical-align: top; 
-      }
-      th { 
-        background-color: #e8e8e8; 
-      }
-      thead { 
-        display: table-header-group; 
-      }
-      tr { 
-        page-break-inside: avoid; 
-      }
-      """;
-   
-
-    /*
-
-
-    
-    Método para exportar un HTML a PDF, guardando el resultado en el destino especificado.
-    
-    
-    "html" = contenido HTML a convertir. 
-      !!!!!! FAVOR DE ALMACENAR LOS DATOS DE REPORTESERVICE DE SQL A HTML AQUÍ.
-    
-      "destino" = ruta del archivo PDF de salida.
-      
-    El archivo de destino se cierra automáticamente después de escribir el PDF.
-    layout() y createPDF() son métodos de ITextRenderer que generan el PDF a partir del HTML.
-    Donde layout() prepara el documento y createPDF() lo escribe en el OutputStream.
-    Si no se puede generar el PDF, se lanza una IOException con el mensaje de error.
-    Si el HTML está vacío, se generará un PDF en blanco.
-    
-    */
-    void exportar(String html, Path destino) throws IOException {
-      String documento = 
-        "<html><head><meta charset=\"UTF-8\"/><style>" 
-        + CSS_de_pagina_PDF
-        + "</style></head>"
-        + "<body>" 
-        + html 
-        + "</body></html>";
-
-      try (OutputStream os = Files.newOutputStream(destino)) {
-        ITextRenderer renderer = new ITextRenderer();
-        renderer.setDocumentFromString(documento);
-        renderer.layout();
-        renderer.createPDF(os);
-      } 
-      
-      catch (Exception e) {
-        throw new IOException("Error. No se pudo generar el PDF: " 
-        + e.getMessage(), e);
-      }
-  }
-
-  
-}
-
-//class xlsxexporter {}
