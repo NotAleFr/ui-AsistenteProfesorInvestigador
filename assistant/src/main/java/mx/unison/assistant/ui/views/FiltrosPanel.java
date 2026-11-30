@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import javax.swing.*;
 
+import mx.unison.assistant.model.Categoria;
 import mx.unison.assistant.model.Estatus;
 import mx.unison.assistant.model.TipoEvidencia;
 import mx.unison.assistant.service.AppServices;
@@ -23,6 +24,7 @@ public class FiltrosPanel extends JPanel {
 
     public record FilterCriteria(
         String period,
+        String category,
         String type,
         String status,
         Double maxScore,
@@ -30,22 +32,28 @@ public class FiltrosPanel extends JPanel {
         String fileType
     ) {
         public static FilterCriteria defaults() {
-            return new FilterCriteria(ALL, ALL, ALL, null, ANY_FILE_COUNT, ALL);
+            return new FilterCriteria(ALL, ALL, ALL, ALL, null, ANY_FILE_COUNT, ALL);
         }
 
         public FilterCriteria withPeriod(String nextPeriod) {
-            return new FilterCriteria(nextPeriod, type, status, maxScore, fileCount, fileType);
+            return new FilterCriteria(nextPeriod, category, type, status, maxScore, fileCount, fileType);
         }
     }
 
     final AppServices services;
 
     JComboBox<String> periodCombo = new JComboBox<>();
+    JComboBox<String> categoryCombo = new JComboBox<>();
     JComboBox<String> typeCombo = new JComboBox<>();
     JComboBox<String> statusCombo = new JComboBox<>();
     JTextField maxScoreField = new JTextField();
     JComboBox<String> fileCountCombo = new JComboBox<>(new String[] { ANY_FILE_COUNT, "Con archivos", "Sin archivos" });
     JComboBox<String> fileTypeCombo = new JComboBox<>(new String[] { ALL, ".pdf", ".jpg", ".jpeg", ".png", ".docx", ".xlsx" });
+
+    // Categorías del catálogo, para encontrar el id de la que se elija en categoryCombo
+    List<Categoria> categories = new ArrayList<>();
+    // true mientras reloadCatalog llena los combos, para que categoryCombo no recargue tipos a cada paso
+    boolean loadingCatalog = false;
 
     FilterCriteria appliedCriteria = FilterCriteria.defaults();
     Runnable onApplyCallback;
@@ -59,7 +67,19 @@ public class FiltrosPanel extends JPanel {
         // Los nombres de tipo son largos. Con un prototipo corto el panel no se ensancha
         typeCombo.setPrototypeDisplayValue("Tipo seleccionado");
 
+        // Cada combo empieza con "Todos" para que "Limpiar filtros" funcione aunque falle la carga del catálogo
         periodCombo.addItem(ALL);
+        categoryCombo.addItem(ALL);
+        typeCombo.addItem(ALL);
+        statusCombo.addItem(ALL);
+
+        // Al cambiar la categoría, la lista de tipos muestra solo los de esa categoría
+        categoryCombo.addActionListener(e -> {
+            if (!loadingCatalog) {
+                refillTypes();
+            }
+        });
+
         reloadCatalog();
 
         setLayout(new BorderLayout());
@@ -98,6 +118,7 @@ public class FiltrosPanel extends JPanel {
 
         JPanel[] groups = {
             Ui.field("Periodo", periodCombo),
+            Ui.field("Categoría", categoryCombo),
             Ui.field("Tipo de evidencia", typeCombo),
             Ui.field("Estatus", statusCombo),
             Ui.field("Puntaje máx.", maxScoreField),
@@ -131,32 +152,92 @@ public class FiltrosPanel extends JPanel {
         return footer;
     }
 
-    // Vuelve a leer tipos y estatus del catálogo (por ejemplo, después de restaurarlo en Ajustes).
+    // Vuelve a leer categorías, tipos y estatus del catálogo (por ejemplo, después de restaurarlo en Ajustes).
     // Las selecciones que siguen existiendo se conservan; las demás vuelven a "Todos"
     public void reloadCatalog() {
-        List<String> typeNames = new ArrayList<>();
+        List<Categoria> loadedCategories;
+        List<String> categoryNames = new ArrayList<>();
         List<String> statusNames = new ArrayList<>();
+        String appliedCategory;
+        List<String> appliedCategoryTypeNames;
         try {
-            for (TipoEvidencia t : services.catalogo.getAllTypes()) {
-                typeNames.add(t.getNombreTipoEvidencia());
+            loadedCategories = services.catalogo.getCategories();
+            for (Categoria c : loadedCategories) {
+                categoryNames.add(c.getNombreCategoria());
             }
             for (Estatus st : services.catalogo.getStatuses()) {
                 statusNames.add(st.getNombreEstatus());
             }
+            appliedCategory = categoryNames.contains(appliedCriteria.category()) ? appliedCriteria.category() : ALL;
+            // El tipo aplicado debe seguir existiendo dentro de la categoría aplicada, no solo en el catálogo
+            appliedCategoryTypeNames = loadTypeNames(loadedCategories, appliedCategory);
         } catch (SQLException e) {
             e.printStackTrace();
             JOptionPane.showMessageDialog(this, "No se pudieron cargar los filtros del catálogo.", "Error", JOptionPane.ERROR_MESSAGE);
             return;
         }
+        categories = loadedCategories;
 
-        String selectedType = fillComboKeepingSelection(typeCombo, typeNames);
-        String selectedStatus = fillComboKeepingSelection(statusCombo, statusNames);
-        String appliedType = typeNames.contains(appliedCriteria.type()) ? appliedCriteria.type() : ALL;
+        loadingCatalog = true;
+        try {
+            String selectedCategory = fillComboKeepingSelection(categoryCombo, categoryNames);
+            categoryCombo.setSelectedItem(selectedCategory);
+            String selectedStatus = fillComboKeepingSelection(statusCombo, statusNames);
+            statusCombo.setSelectedItem(selectedStatus);
+        } finally {
+            loadingCatalog = false;
+        }
+        // Los tipos se llenan una sola vez, ya con la categoría final elegida
+        refillTypes();
+
+        String appliedType = appliedCategoryTypeNames.contains(appliedCriteria.type()) ? appliedCriteria.type() : ALL;
         String appliedStatus = statusNames.contains(appliedCriteria.status()) ? appliedCriteria.status() : ALL;
-        appliedCriteria = new FilterCriteria(appliedCriteria.period(), appliedType, appliedStatus,
+        appliedCriteria = new FilterCriteria(appliedCriteria.period(), appliedCategory, appliedType, appliedStatus,
             appliedCriteria.maxScore(), appliedCriteria.fileCount(), appliedCriteria.fileType());
+    }
+
+    // Llena typeCombo con los tipos de la categoría elegida, o con todos si la categoría es "Todos".
+    // Si el tipo elegido no está en la nueva lista, vuelve a "Todos"
+    void refillTypes() {
+        List<String> typeNames;
+        try {
+            typeNames = loadTypeNames(categories, selectedOrDefault(categoryCombo, ALL));
+        } catch (SQLException e) {
+            e.printStackTrace();
+            // Sin la lista de la categoría solo queda "Todos", para no aplicar un tipo de otra categoría
+            typeCombo.removeAllItems();
+            typeCombo.addItem(ALL);
+            JOptionPane.showMessageDialog(this, "No se pudieron cargar los tipos de evidencia.", "Error", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+        String selectedType = fillComboKeepingSelection(typeCombo, typeNames);
         typeCombo.setSelectedItem(selectedType);
-        statusCombo.setSelectedItem(selectedStatus);
+    }
+
+    // Nombres de los tipos de una categoría, o de todos los tipos si la categoría es "Todos"
+    private List<String> loadTypeNames(List<Categoria> categoryList, String categoryName) throws SQLException {
+        Categoria category = findCategoryByName(categoryList, categoryName);
+        List<TipoEvidencia> types;
+        if (category == null) {
+            types = services.catalogo.getAllTypes();
+        } else {
+            types = services.catalogo.getTypes(category.getIdCategoria());
+        }
+        List<String> typeNames = new ArrayList<>();
+        for (TipoEvidencia t : types) {
+            typeNames.add(t.getNombreTipoEvidencia());
+        }
+        return typeNames;
+    }
+
+    // Regresa la categoría con ese nombre, o null si es "Todos" o ya no existe
+    private static Categoria findCategoryByName(List<Categoria> categoryList, String categoryName) {
+        for (Categoria c : categoryList) {
+            if (c.getNombreCategoria().equals(categoryName)) {
+                return c;
+            }
+        }
+        return null;
     }
 
     // Regresa la selección que debe quedar: la anterior si sigue en la lista, o "Todos"
@@ -212,6 +293,7 @@ public class FiltrosPanel extends JPanel {
         }
         appliedCriteria = new FilterCriteria(
             selectedOrDefault(periodCombo, ALL),
+            selectedOrDefault(categoryCombo, ALL),
             selectedOrDefault(typeCombo, ALL),
             selectedOrDefault(statusCombo, ALL),
             parsedMaxScore,
@@ -225,6 +307,8 @@ public class FiltrosPanel extends JPanel {
 
     public void onClearAll() {
         periodCombo.setSelectedIndex(0);
+        // Primero la categoría: así la lista de tipos vuelve a mostrar todos antes de elegir "Todos"
+        categoryCombo.setSelectedIndex(0);
         typeCombo.setSelectedIndex(0);
         statusCombo.setSelectedIndex(0);
         maxScoreField.setText("");

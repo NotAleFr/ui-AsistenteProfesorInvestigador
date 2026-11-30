@@ -520,6 +520,7 @@ public class SeguimientoView extends JPanel {
             FiltrosPanel.FilterCriteria criteria) {
         String title = item.getTitulo() != null ? item.getTitulo() : "";
         String period = item.getPeriodo() != null ? item.getPeriodo() : "";
+        String category = item.getNombreCategoria() != null ? item.getNombreCategoria() : "";
         String type = item.getNombreTipoEvidencia() != null ? item.getNombreTipoEvidencia() : "";
         String status = item.getNombreEstatus() != null ? item.getNombreEstatus() : "";
         List<Documento> docs = item.getDocumentos() != null ? item.getDocumentos() : List.of();
@@ -531,6 +532,9 @@ public class SeguimientoView extends JPanel {
             return false;
         }
         if (!FiltrosPanel.ALL.equals(criteria.period()) && !period.equals(criteria.period())) {
+            return false;
+        }
+        if (!FiltrosPanel.ALL.equals(criteria.category()) && !category.equals(criteria.category())) {
             return false;
         }
         if (!FiltrosPanel.ALL.equals(criteria.type()) && !type.equals(criteria.type())) {

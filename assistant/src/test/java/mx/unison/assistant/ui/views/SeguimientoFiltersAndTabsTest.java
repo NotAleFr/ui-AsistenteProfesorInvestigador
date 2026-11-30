@@ -19,9 +19,11 @@ import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import mx.unison.assistant.data.DatabaseConnection;
+import mx.unison.assistant.model.Categoria;
 import mx.unison.assistant.model.Evidencia;
 import mx.unison.assistant.model.Periodo;
 import mx.unison.assistant.model.PlanAcademico;
+import mx.unison.assistant.model.TipoEvidencia;
 import mx.unison.assistant.service.AppServices;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
@@ -183,6 +185,96 @@ class SeguimientoFiltersAndTabsTest {
                 SeguimientoView.normalizeForSearch("educatíva"), null, FiltrosPanel.FilterCriteria.defaults()));
         assertFalse(SeguimientoView.matchesFilters(evidencia,
                 SeguimientoView.normalizeForSearch("tutoria"), null, FiltrosPanel.FilterCriteria.defaults()));
+    }
+
+    @Test
+    void testFiltroPorCategoriaDejaSoloEsaCategoria() {
+        Evidencia investigacion = evidenciaEnPeriodo("2026-2");
+        investigacion.setNombreCategoria("Investigación");
+        Evidencia tutoria = evidenciaEnPeriodo("2026-2");
+        tutoria.setNombreCategoria("Tutoría a estudiantes");
+        FiltrosPanel.FilterCriteria soloInvestigacion = new FiltrosPanel.FilterCriteria(
+                FiltrosPanel.ALL, "Investigación", FiltrosPanel.ALL, FiltrosPanel.ALL,
+                null, FiltrosPanel.ANY_FILE_COUNT, FiltrosPanel.ALL);
+
+        assertTrue(SeguimientoView.matchesFilters(investigacion, "", null, soloInvestigacion));
+        assertFalse(SeguimientoView.matchesFilters(tutoria, "", null, soloInvestigacion));
+        assertTrue(SeguimientoView.matchesFilters(tutoria, "", null, FiltrosPanel.FilterCriteria.defaults()));
+    }
+
+    @Test
+    void testCategoriaElegidaReduceLosTiposYLimpiarLosRegresa() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        DatabaseConnection.setDbFilePath(tempDir.resolve("test_ui_categoria.db").toString());
+        AppServices services = new AppServices();
+        int totalTipos = services.catalogo.getAllTypes().size();
+        Categoria tutoria = services.catalogo.getCategories().get(2);
+        List<TipoEvidencia> tiposTutoria = services.catalogo.getTypes(tutoria.getIdCategoria());
+        String tipoDeTutoria = tiposTutoria.get(0).getNombreTipoEvidencia();
+        String tipoDeOtraCategoria = services.catalogo.getAllTypes().get(0).getNombreTipoEvidencia();
+        String primeraCategoria = services.catalogo.getCategories().get(0).getNombreCategoria();
+
+        SwingUtilities.invokeAndWait(() -> {
+            prepararTema();
+            FiltrosPanel panel = new FiltrosPanel(services, null, null);
+            assertEquals(totalTipos + 1, panel.typeCombo.getItemCount());
+
+            // Solo quedan "Todos" y los tipos de la categoría elegida
+            panel.categoryCombo.setSelectedItem(tutoria.getNombreCategoria());
+            assertEquals(tiposTutoria.size() + 1, panel.typeCombo.getItemCount());
+            assertTrue(contieneElemento(panel.typeCombo, tipoDeTutoria));
+            assertFalse(contieneElemento(panel.typeCombo, tipoDeOtraCategoria));
+
+            // El tipo elegido es de otra categoría: vuelve a "Todos" al cambiar
+            panel.typeCombo.setSelectedItem(tipoDeTutoria);
+            panel.categoryCombo.setSelectedItem(primeraCategoria);
+            assertEquals(FiltrosPanel.ALL, panel.typeCombo.getSelectedItem());
+
+            panel.onApply();
+            assertEquals(primeraCategoria, panel.getAppliedFilter().category());
+
+            panel.onClearAll();
+            assertEquals(FiltrosPanel.ALL, panel.categoryCombo.getSelectedItem());
+            assertEquals(totalTipos + 1, panel.typeCombo.getItemCount());
+            assertEquals(FiltrosPanel.ALL, panel.getAppliedFilter().category());
+        });
+    }
+
+    @Test
+    void testTipoAplicadoQueCambiaDeCategoriaVuelveATodosAlRecargar() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        DatabaseConnection.setDbFilePath(tempDir.resolve("test_ui_tipo_movido.db").toString());
+        AppServices services = new AppServices();
+        Categoria categoriaA = services.catalogo.getCategories().get(0);
+        Categoria categoriaB = services.catalogo.getCategories().get(1);
+        TipoEvidencia tipoMovido = services.catalogo.getTypes(categoriaA.getIdCategoria()).get(0);
+
+        FiltrosPanel[] panel = new FiltrosPanel[1];
+        SwingUtilities.invokeAndWait(() -> {
+            prepararTema();
+            panel[0] = new FiltrosPanel(services, null, null);
+            panel[0].categoryCombo.setSelectedItem(categoriaA.getNombreCategoria());
+            panel[0].typeCombo.setSelectedItem(tipoMovido.getNombreTipoEvidencia());
+            panel[0].onApply();
+            assertEquals(tipoMovido.getNombreTipoEvidencia(), panel[0].getAppliedFilter().type());
+            // Cambio sin aplicar: la categoría B queda elegida en el combo
+            panel[0].categoryCombo.setSelectedItem(categoriaB.getNombreCategoria());
+        });
+
+        // El tipo pasa a la categoría B con el mismo nombre
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + DatabaseConnection.getDbFilePath());
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("UPDATE TipoEvidencia SET IdCategoria = " + categoriaB.getIdCategoria()
+                    + " WHERE IdTipoEvidencia = " + tipoMovido.getIdTipoEvidencia());
+        }
+
+        SwingUtilities.invokeAndWait(() -> {
+            panel[0].reloadCatalog();
+            assertEquals(categoriaA.getNombreCategoria(), panel[0].getAppliedFilter().category());
+            assertEquals(FiltrosPanel.ALL, panel[0].getAppliedFilter().type());
+            assertEquals(categoriaB.getNombreCategoria(), panel[0].categoryCombo.getSelectedItem());
+            assertTrue(contieneElemento(panel[0].typeCombo, tipoMovido.getNombreTipoEvidencia()));
+        });
     }
 
     @Test
