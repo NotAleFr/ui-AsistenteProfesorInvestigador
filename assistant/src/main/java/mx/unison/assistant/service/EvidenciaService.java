@@ -64,8 +64,8 @@ public class EvidenciaService {
         return new ResumenIndicadores(total, entregadas, pendientes, enProceso, avance);
     }
 
-    // newFiles y removed pueden ser null
-    public void updateTracking(Evidencia evidencia, List<File> newFiles, List<Documento> removed)
+    // newFiles y removed pueden ser null. Regresa los nombres de adjuntos que no se pudieron borrar del disco.
+    public List<String> updateTracking(Evidencia evidencia, List<File> newFiles, List<Documento> removed)
             throws SQLException, IOException {
         if (evidencia == null || evidencia.getIdEvidencia() <= 0) {
             throw new IllegalArgumentException("La evidencia a editar no tiene un ID válido.");
@@ -90,8 +90,9 @@ public class EvidenciaService {
         }
 
         // Los archivos anteriores se borran en disco solo después de confirmar la transacción en BD
-        deleteFilesQuietly(removed);
+        List<String> undeletedFileNames = deleteFilesReturningFailedNames(removed);
         refreshAlertsAfterCommit();
+        return undeletedFileNames;
     }
 
     private List<Documento> stageNewFiles(Evidencia evidencia, List<File> newFiles) throws IOException, SQLException {
@@ -110,6 +111,30 @@ public class EvidenciaService {
             throw e;
         }
         return stagedDocuments;
+    }
+
+    private List<String> deleteFilesReturningFailedNames(List<Documento> documents) {
+        if (documents == null || documents.isEmpty()) {
+            return List.of();
+        }
+        List<String> undeletedFileNames = new ArrayList<>();
+        for (Documento doc : documents) {
+            if (!documentoService.deleteFile(doc)) {
+                undeletedFileNames.add(formatUndeletedFileLabel(doc));
+            }
+        }
+        return undeletedFileNames;
+    }
+
+    private String formatUndeletedFileLabel(Documento doc) {
+        String originalName = doc.getNombreOriginal();
+        String storedPath = doc.getRutaAlmacenamiento();
+        boolean hasOriginal = originalName != null && !originalName.isBlank();
+        boolean hasStored = storedPath != null && !storedPath.isBlank();
+        if (hasOriginal && hasStored) {
+            return originalName + " (" + storedPath + ")";
+        }
+        return hasOriginal ? originalName : storedPath;
     }
 
     private void deleteFilesQuietly(List<Documento> documents) {

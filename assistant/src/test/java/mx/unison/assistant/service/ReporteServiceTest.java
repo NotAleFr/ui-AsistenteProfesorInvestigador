@@ -136,7 +136,7 @@ class ReporteServiceTest {
             assertEquals("Sin archivos", secondRow.getCell(6).getStringCellValue());
 
             Row totalRow = sheet.getRow(10);
-            assertEquals("Total puntaje", totalRow.getCell(4).getStringCellValue());
+            assertEquals("Puntaje de referencia", totalRow.getCell(0).getStringCellValue());
             Cell formulaCell = totalRow.getCell(5);
             assertEquals(CellType.FORMULA, formulaCell.getCellType());
             assertEquals("SUM(F9:F10)", formulaCell.getCellFormula());
@@ -173,7 +173,7 @@ class ReporteServiceTest {
             Sheet sheet = workbook.getSheetAt(0);
             assertEquals("Concentrado 2026-1", sheet.getSheetName());
             assertEquals("Actividad semestre 1", sheet.getRow(8).getCell(1).getStringCellValue());
-            assertEquals("Total puntaje", sheet.getRow(9).getCell(4).getStringCellValue());
+            assertEquals("Puntaje de referencia", sheet.getRow(9).getCell(0).getStringCellValue());
         }
     }
 

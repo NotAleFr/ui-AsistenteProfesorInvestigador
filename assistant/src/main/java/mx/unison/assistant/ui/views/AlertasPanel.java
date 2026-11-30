@@ -151,7 +151,7 @@ public class AlertasPanel extends JPanel {
         actionButton.putClientProperty("FlatLaf.style", "font: semibold, size: 12; focusWidth: 1; margin: 2,2,2,2; background: #00000000; hoverBackground: #0000000D");
         actionButton.setHorizontalAlignment(SwingConstants.LEFT);
 
-        JButton markReadButton = Ui.linkButton("Marcar leída", () -> markAlertAsRead(alertItem));
+        JButton markReadButton = Ui.linkButton("Ocultar por esta sesión", () -> markAlertAsRead(alertItem));
         markReadButton.putClientProperty("FlatLaf.style", "font: size: 12; focusWidth: 1; margin: 2,4,2,4; background: #00000000; hoverBackground: #0000000D");
         markReadButton.setForeground(UIManager.getColor("Text.secondaryForeground"));
 
