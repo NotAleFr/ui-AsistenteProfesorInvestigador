@@ -55,4 +55,16 @@ class ZipExporterTest {
         assertEquals("cat/ev/notas", ZipExporter.uniqueEntryName("cat/ev", "notas", usedEntryNames));
         assertEquals("cat/ev/Notas (2)", ZipExporter.uniqueEntryName("cat/ev", "Notas", usedEntryNames));
     }
+
+    @Test
+    void sameAccentedNameWrittenTwoWaysGetsANumberedCopy() {
+        // "é" como una sola letra y como "e" + acento combinado
+        String composedName = ZipExporter.cleanFileName("é.pdf");
+        String decomposedName = ZipExporter.cleanFileName("é.pdf");
+        assertEquals(composedName, decomposedName);
+
+        Set<String> usedEntryNames = new HashSet<>();
+        assertEquals("cat/ev/é.pdf", ZipExporter.uniqueEntryName("cat/ev", composedName, usedEntryNames));
+        assertEquals("cat/ev/é (2).pdf", ZipExporter.uniqueEntryName("cat/ev", decomposedName, usedEntryNames));
+    }
 }

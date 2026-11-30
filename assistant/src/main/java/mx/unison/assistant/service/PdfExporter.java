@@ -60,6 +60,12 @@ class PdfExporter {
     private static final Color BORDER_COLOR = new Color(150, 150, 150);
     private static final Color SUBTITLE_COLOR = new Color(31, 56, 100);
 
+    // Revisión previa: el servicio la llama antes de crear carpetas o temporales
+    void checkReportCanBeDrawn(List<Evidencia> deliveredEvidences) throws IOException {
+        List<Evidencia> rows = deliveredEvidences != null ? deliveredEvidences : List.of();
+        checkAllTextCanBeDrawn(rows, loadFont(REGULAR_FONT_FILE));
+    }
+
     void writeAnnualReport(int year, List<Evidencia> deliveredEvidences, Path outputFile) throws IOException {
         List<Evidencia> rows = deliveredEvidences != null ? deliveredEvidences : List.of();
         BaseFont regularFont = loadFont(REGULAR_FONT_FILE);
@@ -295,12 +301,25 @@ class PdfExporter {
         return score.stripTrailingZeros().toPlainString();
     }
 
-    // Quita espacios sobrantes y tabuladores; conserva los saltos de línea de la descripción
+    // Conserva los saltos de línea de la descripción; tabuladores y otros caracteres de control
+    // se vuelven espacios para que las palabras no se peguen en el PDF
     private static String textOrDefault(String value, String defaultText) {
         if (value == null || value.isBlank()) {
             return defaultText;
         }
-        return value.replace("\r\n", "\n").replace('\r', '\n').replace('\t', ' ').trim();
+        String text = value.replace("\r\n", "\n");
+        StringBuilder cleaned = new StringBuilder();
+        for (int i = 0; i < text.length(); i++) {
+            char character = text.charAt(i);
+            if (character == '\n' || character == '\r' || character == ' ' || character == ' ') {
+                cleaned.append('\n');
+            } else if (Character.isISOControl(character)) {
+                cleaned.append(' ');
+            } else {
+                cleaned.append(character);
+            }
+        }
+        return cleaned.toString().trim();
     }
 
     private static final class ReportFonts {

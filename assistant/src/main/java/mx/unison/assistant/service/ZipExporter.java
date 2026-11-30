@@ -5,6 +5,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.text.Normalizer;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -48,7 +49,7 @@ class ZipExporter {
 
     // Igual que cleanFolderName, pero conserva la extensión del archivo
     static String cleanFileName(String fileName) {
-        String text = fileName != null ? fileName.trim() : "";
+        String text = fileName != null ? toComposedForm(fileName).trim() : "";
         int dotIndex = findExtensionDot(text);
         if (dotIndex < 0) {
             return cleanSegment(text, MAX_FILE_BASE_NAME_LENGTH);
@@ -81,13 +82,19 @@ class ZipExporter {
     }
 
     private static String cleanSegment(String text, int maxLength) {
-        String cleaned = removeUnsafeCharacters(text != null ? text : "").trim();
+        String cleaned = removeUnsafeCharacters(text != null ? toComposedForm(text) : "").trim();
         cleaned = cutToLength(cleaned, maxLength);
         cleaned = removeTrailingDotsAndSpaces(cleaned);
         if (cleaned.isEmpty()) {
             return EMPTY_NAME_REPLACEMENT;
         }
         return avoidReservedName(cleaned);
+    }
+
+    // "é" puede guardarse como una letra o como "e" + acento; macOS los trata como el mismo nombre,
+    // así que se unifican para que el sufijo " (2)" detecte el choque
+    private static String toComposedForm(String text) {
+        return Normalizer.normalize(text, Normalizer.Form.NFC);
     }
 
     private static String removeUnsafeCharacters(String text) {

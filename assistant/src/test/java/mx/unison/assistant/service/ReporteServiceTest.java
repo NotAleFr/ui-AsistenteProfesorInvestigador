@@ -320,9 +320,36 @@ class ReporteServiceTest {
                 IOException.class, () -> reporteService.exportAnnualReport(2026, outputFolder.resolve("reporte.pdf")));
         assertTrue(error.getMessage().contains("漢"));
         assertTrue(error.getMessage().contains("Título"));
-        assertFalse(Files.exists(outputFolder.resolve("reporte.pdf")));
-        assertFalse(Files.exists(outputFolder.resolve("reporte_adjuntos.zip")));
-        assertNoTempFilesLeft(outputFolder);
+        // La revisión corre antes de crear la carpeta de destino
+        assertFalse(Files.exists(outputFolder));
+    }
+
+    @Test
+    void exportAnnualReportTurnsLineAndControlSeparatorsIntoSpacesOrLineBreaks() throws Exception {
+        PlanAcademico activePlan = createPlan(2026, "2026-1", true);
+        createDetailedEvidence(
+                activePlan, "Separadores", "Alfa Beta Gamma\u000BDelta", "2026-1", "", "", List.of());
+
+        ArchivosReporteAnual savedFiles = reporteService.exportAnnualReport(2026, tempDir.resolve("separadores.pdf"));
+
+        String pdfText = readPdfText(savedFiles.getArchivoPdf());
+        assertFalse(pdfText.contains("AlfaBeta"));
+        assertFalse(pdfText.contains("GammaDelta"));
+        assertTrue(pdfText.contains("Gamma Delta"));
+    }
+
+    @Test
+    void exportAnnualReportRejectsFolderWithTheReportNameAndLeavesItUntouched() throws Exception {
+        Path zipNamedFolder = tempDir.resolve("reporte_adjuntos.zip");
+        Files.createDirectories(zipNamedFolder);
+        Files.writeString(zipNamedFolder.resolve("nota.txt"), "no tocar", StandardCharsets.UTF_8);
+
+        IllegalArgumentException error = assertThrows(
+                IllegalArgumentException.class,
+                () -> reporteService.exportAnnualReport(2026, tempDir.resolve("reporte.pdf")));
+        assertTrue(error.getMessage().contains("reporte_adjuntos.zip"));
+        assertEquals("no tocar", Files.readString(zipNamedFolder.resolve("nota.txt"), StandardCharsets.UTF_8));
+        assertFalse(Files.exists(tempDir.resolve("reporte.pdf")));
     }
 
     @Test
@@ -330,6 +357,18 @@ class ReporteServiceTest {
         Path insideAttachments = tempDir.resolve("archivos_adjuntos").resolve("carpeta_nueva").resolve("reporte.pdf");
         assertThrows(IllegalArgumentException.class, () -> reporteService.exportAnnualReport(2026, insideAttachments));
         assertFalse(Files.exists(insideAttachments.getParent()));
+    }
+
+    @Test
+    void exportAnnualReportXlsxRejectsAttachmentPathAndKeepsTheAttachment() throws Exception {
+        PlanAcademico activePlan = createPlan(2026, "2026-1", true);
+        Evidencia evidence = createEvidence(
+                activePlan, "Con Excel adjunto", "2026-1", ESTATUS_ENTREGADO, List.of(createSampleFile("original.xlsx")));
+        Path attachmentFile = documentoService.resolveFile(evidence.getDocumentos().get(0));
+
+        assertThrows(
+                IllegalArgumentException.class, () -> reporteService.exportAnnualReportXlsx(2026, attachmentFile));
+        assertEquals("contenido de prueba", Files.readString(attachmentFile, StandardCharsets.UTF_8));
     }
 
     @Test

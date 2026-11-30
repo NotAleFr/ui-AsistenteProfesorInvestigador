@@ -30,6 +30,8 @@ public class ReporteService {
     private static final String XLSX_EXTENSION = ".xlsx";
     private static final String PDF_EXTENSION = ".pdf";
     private static final String ZIP_SUFFIX = "_adjuntos.zip";
+    private static final String TEMP_FILE_PREFIX = "reporte-";
+    private static final String BACKUP_FILE_PREFIX = "respaldo-";
     private static final String TEMP_FILE_SUFFIX = ".tmp";
 
     private final EvidenciaDAO evidenciaDAO;
@@ -81,6 +83,7 @@ public class ReporteService {
      */
     public Path exportAnnualReportXlsx(int year, Path outputFile) throws SQLException, IOException {
         Path normalizedFile = normalizeXlsxPath(outputFile);
+        checkDestinationCanBeUsed(normalizedFile);
         List<Evidencia> deliveredEvidences = getAnnualReport(year);
         xlsxExporter.writeAnnualReport(year, deliveredEvidences, normalizedFile);
         return normalizedFile;
@@ -91,6 +94,7 @@ public class ReporteService {
      */
     public Path exportPeriodSummaryXlsx(String period, Path outputFile) throws SQLException, IOException {
         Path normalizedFile = normalizeXlsxPath(outputFile);
+        checkDestinationCanBeUsed(normalizedFile);
         List<Evidencia> deliveredEvidences = getPeriodSummary(period);
         xlsxExporter.writePeriodSummary(period.trim(), deliveredEvidences, normalizedFile);
         return normalizedFile;
@@ -101,11 +105,13 @@ public class ReporteService {
     public ArchivosReporteAnual exportAnnualReport(int year, Path chosenPdfFile) throws SQLException, IOException {
         Path pdfFile = normalizePdfPath(chosenPdfFile).toAbsolutePath().normalize();
         Path zipFile = zipPathFor(pdfFile);
-        checkDestinationIsOutsideAttachments(pdfFile);
-        checkDestinationIsOutsideAttachments(zipFile);
+        checkDestinationCanBeUsed(pdfFile);
+        checkDestinationCanBeUsed(zipFile);
 
         List<Evidencia> deliveredEvidences = getAnnualReport(year);
         Map<String, Path> zipEntries = collectAttachments(deliveredEvidences);
+        // Antes de crear carpetas o temporales, para no dejar nada en disco si el texto no se puede dibujar
+        pdfExporter.checkReportCanBeDrawn(deliveredEvidences);
 
         Path destinationFolder = pdfFile.getParent();
         Files.createDirectories(destinationFolder);
@@ -144,10 +150,19 @@ public class ReporteService {
         return outputFile.resolveSibling(fileName + PDF_EXTENSION);
     }
 
-    private void checkDestinationIsOutsideAttachments(Path outputFile) throws IOException {
+    // El reporte no puede caer dentro de los adjuntos (los sobrescribiría) ni encima de una carpeta
+    private void checkDestinationCanBeUsed(Path outputFile) throws IOException {
         if (documentoService.isInsideAttachmentsDir(outputFile)) {
             throw new IllegalArgumentException(
                     "Elige una carpeta fuera de la carpeta de adjuntos de la aplicación para guardar el reporte.");
+        }
+        checkIsNotFolder(outputFile);
+    }
+
+    private static void checkIsNotFolder(Path outputFile) {
+        if (Files.isDirectory(outputFile, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalArgumentException("Ya existe una carpeta llamada \""
+                    + outputFile.getFileName() + "\". Elige otro nombre para el reporte.");
         }
     }
 
@@ -187,16 +202,17 @@ public class ReporteService {
         return attachmentFile;
     }
 
+    // Prefijo corto: un nombre de reporte largo no debe volver demasiado largo el temporal
     private static Path createTempFileNextTo(Path finalFile) throws IOException {
-        String prefix = finalFile.getFileName().toString() + ".";
-        return Files.createTempFile(finalFile.getParent(), prefix, TEMP_FILE_SUFFIX);
+        return Files.createTempFile(finalFile.getParent(), TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX);
     }
 
     // Mueve los temporales a su lugar. Si el segundo falla, regresa el primero como estaba.
+    // Los movimientos no reemplazan: si otro programa crea el archivo a medio camino, se cancela.
     private void publishBothFiles(Path tempPdfFile, Path pdfFile, Path tempZipFile, Path zipFile) throws IOException {
         Path pdfBackup = moveExistingToBackup(pdfFile);
         try {
-            Files.move(tempPdfFile, pdfFile, StandardCopyOption.REPLACE_EXISTING);
+            Files.move(tempPdfFile, pdfFile);
         } catch (IOException e) {
             restoreBackup(pdfBackup, pdfFile, e);
             throw e;
@@ -210,7 +226,7 @@ public class ReporteService {
             throw e;
         }
         try {
-            Files.move(tempZipFile, zipFile, StandardCopyOption.REPLACE_EXISTING);
+            Files.move(tempZipFile, zipFile);
         } catch (IOException e) {
             restoreBackup(zipBackup, zipFile, e);
             undoPublishedFile(pdfFile, pdfBackup, e);
@@ -226,8 +242,9 @@ public class ReporteService {
         if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
             return null;
         }
-        String prefix = file.getFileName().toString() + ".respaldo.";
-        Path backupFile = Files.createTempFile(file.getParent(), prefix, TEMP_FILE_SUFFIX);
+        // Se revisa otra vez: la carpeta pudo aparecer mientras se generaba el reporte
+        checkIsNotFolder(file);
+        Path backupFile = Files.createTempFile(file.getParent(), BACKUP_FILE_PREFIX, TEMP_FILE_SUFFIX);
         Files.move(file, backupFile, StandardCopyOption.REPLACE_EXISTING);
         return backupFile;
     }
