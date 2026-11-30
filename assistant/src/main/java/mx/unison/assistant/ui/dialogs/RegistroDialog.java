@@ -1,12 +1,14 @@
 package mx.unison.assistant.ui.dialogs;
 import mx.unison.assistant.model.Categoria;
 import mx.unison.assistant.model.Evidencia;
+import mx.unison.assistant.model.Opcion;
 import mx.unison.assistant.model.Periodo;
 import mx.unison.assistant.model.TipoEvidencia;
 import mx.unison.assistant.service.AppServices;
 
 import java.awt.*;
 import java.sql.SQLException;
+import java.util.List;
 
 import javax.swing.*;
 
@@ -145,7 +147,21 @@ public class RegistroDialog extends JDialog {
             infoBox.setText("");
             return;
         }
-        infoBox.setText(Ui.typeInfoText(type.getDefinicionTipoEvidencia(), type.getContenidoAcreditacion()));
+        List<Opcion> options = loadOptionsSafely(type.getIdTipoEvidencia());
+        infoBox.setText(Ui.typeInfoText(
+            type.getDefinicionTipoEvidencia(),
+            type.getContenidoAcreditacion(),
+            options
+        ));
+    }
+
+    private List<Opcion> loadOptionsSafely(int idTipoEvidencia) {
+        try {
+            return services.catalogo.getOptions(idTipoEvidencia);
+        } catch (SQLException e) {
+            e.printStackTrace();
+            return List.of();
+        }
     }
 
     public void setDefaultPeriod(String period) {
