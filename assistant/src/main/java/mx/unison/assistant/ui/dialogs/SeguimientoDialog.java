@@ -9,7 +9,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.LocalDate;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import javax.swing.*;
@@ -501,29 +500,13 @@ public class SeguimientoDialog extends JDialog {
                 }
             }
 
-            String activePeriod = (String) periodCombo.getSelectedItem();
-            LocalDate defaultDueDate = (activePeriod != null && Periodo.isValid(activePeriod))
-                ? Periodo.endOf(activePeriod)
-                : null;
-            LocalDate effectiveDueDate = parseIsoDateOrNull(ev.getFechaFinalizacion());
-            if (effectiveDueDate == null) {
-                effectiveDueDate = defaultDueDate;
-            }
-
+            // Valores por defecto de la Tabla 3 (RF-14): inicio = hoy,
+            // fin = último día del periodo escolar actual
             String startScreen;
             if (ev.getFechaInicio() != null && !ev.getFechaInicio().isBlank()) {
                 startScreen = Fechas.toScreen(ev.getFechaInicio());
             } else {
-                // Si la fecha límite efectiva ya pasó, evitamos poner hoy para no romper inicio <= fin
-                LocalDate today = LocalDate.now();
-                LocalDate defaultStartDate = today;
-                if (effectiveDueDate != null && today.isAfter(effectiveDueDate)) {
-                    LocalDate periodStart = (activePeriod != null && Periodo.isValid(activePeriod))
-                        ? Periodo.startOf(activePeriod)
-                        : effectiveDueDate;
-                    defaultStartDate = effectiveDueDate.isBefore(periodStart) ? effectiveDueDate : periodStart;
-                }
-                startScreen = Fechas.toScreen(defaultStartDate);
+                startScreen = Fechas.toScreen(LocalDate.now());
             }
             startDateField.setText(startScreen);
 
@@ -531,7 +514,7 @@ public class SeguimientoDialog extends JDialog {
             if (ev.getFechaFinalizacion() != null && !ev.getFechaFinalizacion().isBlank()) {
                 dueScreen = Fechas.toScreen(ev.getFechaFinalizacion());
             } else {
-                dueScreen = defaultDueDate != null ? Fechas.toScreen(defaultDueDate) : "";
+                dueScreen = Fechas.toScreen(Periodo.endOf(Periodo.current()));
             }
             dueDateField.setText(dueScreen);
             notesArea.setText(ev.getDescripcion() != null ? ev.getDescripcion() : "");
@@ -545,17 +528,6 @@ public class SeguimientoDialog extends JDialog {
             refreshDocumentsList();
         } finally {
             populating = false;
-        }
-    }
-
-    private LocalDate parseIsoDateOrNull(String isoDate) {
-        if (isoDate == null || isoDate.isBlank()) {
-            return null;
-        }
-        try {
-            return LocalDate.parse(isoDate.trim());
-        } catch (DateTimeParseException e) {
-            return null;
         }
     }
 

@@ -21,6 +21,7 @@ public class FiltrosPanel extends JPanel {
 
     static final String ALL = "Todos";
     static final String ANY_FILE_COUNT = "Cualquiera";
+    static final String FIVE_OR_MORE_FILES = "5 o más";
 
     public record FilterCriteria(
         String period,
@@ -47,7 +48,8 @@ public class FiltrosPanel extends JPanel {
     JComboBox<String> typeCombo = new JComboBox<>();
     JComboBox<String> statusCombo = new JComboBox<>();
     JTextField maxScoreField = new JTextField();
-    JComboBox<String> fileCountCombo = new JComboBox<>(new String[] { ANY_FILE_COUNT, "Con archivos", "Sin archivos" });
+    // Cantidad exacta de archivos (RF-11); la última opción junta 5 o más
+    JComboBox<String> fileCountCombo = new JComboBox<>(new String[] { ANY_FILE_COUNT, "0", "1", "2", "3", "4", FIVE_OR_MORE_FILES });
     JComboBox<String> fileTypeCombo = new JComboBox<>(new String[] { ALL, ".pdf", ".jpg", ".jpeg", ".png", ".docx", ".xlsx" });
 
     // Categorías del catálogo, para encontrar el id de la que se elija en categoryCombo

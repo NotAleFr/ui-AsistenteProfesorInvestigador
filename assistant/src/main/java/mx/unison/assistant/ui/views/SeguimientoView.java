@@ -550,10 +550,7 @@ public class SeguimientoView extends JPanel {
         if (criteria.maxScore() != null && item.getPuntajeOpcion() > criteria.maxScore()) {
             return false;
         }
-        if ("Con archivos".equals(criteria.fileCount()) && docs.isEmpty()) {
-            return false;
-        }
-        if ("Sin archivos".equals(criteria.fileCount()) && !docs.isEmpty()) {
+        if (!matchesFileCount(docs.size(), criteria.fileCount())) {
             return false;
         }
         if (!FiltrosPanel.ALL.equals(criteria.fileType()) && !hasFileWithExtension(docs, criteria.fileType())) {
@@ -576,6 +573,17 @@ public class SeguimientoView extends JPanel {
             }
         }
         return withoutAccents.toString().toLowerCase(Locale.ROOT);
+    }
+
+    // "Cualquiera" deja pasar todo; "5 o más" acepta 5 o más; un número pide esa cantidad exacta
+    static boolean matchesFileCount(int fileCount, String selectedCount) {
+        if (selectedCount == null || FiltrosPanel.ANY_FILE_COUNT.equals(selectedCount)) {
+            return true;
+        }
+        if (FiltrosPanel.FIVE_OR_MORE_FILES.equals(selectedCount)) {
+            return fileCount >= 5;
+        }
+        return fileCount == Integer.parseInt(selectedCount);
     }
 
     private static boolean hasFileWithExtension(List<Documento> docs, String extension) {
