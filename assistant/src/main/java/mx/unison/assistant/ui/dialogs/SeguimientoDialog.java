@@ -285,9 +285,13 @@ public class SeguimientoDialog extends JDialog {
             Ui.info(this, "Aviso", e.getMessage());
             return;
         }
+        if (!removedDocuments.isEmpty() && !Ui.confirm(this, removeDocumentsConfirmMessage(removedDocuments))) {
+            return;
+        }
         Evidencia updatedEvidence = buildEvidence(startDateIso, dueDateIso);
+        List<String> undeletedFileNames;
         try {
-            services.evidencias.updateTracking(updatedEvidence, newFiles, removedDocuments);
+            undeletedFileNames = services.evidencias.updateTracking(updatedEvidence, newFiles, removedDocuments);
         } catch (IllegalArgumentException e) {
             JOptionPane.showMessageDialog(this, e.getMessage(), "Aviso", JOptionPane.WARNING_MESSAGE);
             return;
@@ -300,7 +304,24 @@ public class SeguimientoDialog extends JDialog {
             return;
         }
         saved = true;
+        if (!undeletedFileNames.isEmpty()) {
+            Ui.info(this, "Archivos adjuntos", undeletedFilesMessage(undeletedFileNames));
+        }
         dispose();
+    }
+
+    static String removeDocumentsConfirmMessage(List<Documento> removedDocuments) {
+        if (removedDocuments.size() == 1) {
+            String fileName = removedDocuments.get(0).getNombreOriginal();
+            return "¿Deseas eliminar el archivo adjunto \"" + fileName + "\" de forma permanente al guardar?";
+        }
+        return "¿Deseas eliminar " + removedDocuments.size() + " archivos adjuntos de forma permanente al guardar?";
+    }
+
+    static String undeletedFilesMessage(List<String> undeletedFileNames) {
+        return "Se guardó el seguimiento, pero no se pudieron borrar del disco estos archivo(s): "
+                + String.join(", ", undeletedFileNames)
+                + ". Ciérralos si están abiertos en otro programa y bórralos de la carpeta de adjuntos si ya no los necesitas.";
     }
 
     // Formatos permitidos por RF-14. El filtro por defecto es .pdf y .jpg, según el Artículo 24 del Reglamento PDEPD

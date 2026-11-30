@@ -201,7 +201,8 @@ public class XlsxExporter {
             cell.setCellStyle(styles.totalLabel);
         }
 
-        totalRow.getCell(4).setCellValue("Total puntaje");
+        totalRow.getCell(0).setCellValue("Puntaje de referencia");
+        sheet.addMergedRegion(new CellRangeAddress(totalRowIndex, totalRowIndex, 0, 4));
 
         int excelFirstRow = firstDataRowIndex + 1;
         int excelLastRow = lastDataRowIndex + 1;

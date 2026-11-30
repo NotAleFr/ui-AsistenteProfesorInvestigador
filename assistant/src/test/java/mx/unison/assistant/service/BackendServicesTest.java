@@ -370,19 +370,20 @@ class BackendServicesTest {
     }
 
     @Test
-    void testAlertasCuentanRegistrosDeBorradores() throws Exception {
-        // RF-19: "cualquier registro en la tabla Evidencia", también los de planes borrador
+    void testAlertasIgnoranRegistrosDeBorradores() throws Exception {
         PlanAcademico borrador = planService.createPlan("Plan borrador", 2026, "2026-2");
         planService.addRecord(nuevoRegistro(borrador));
 
-        List<String> alertas = alertaService.checkAlerts();
-        assertTrue(alertas.get(0).contains("1 registro(s) sin documento"));
+        assertTrue(alertaService.getAlertItems("2026-2").isEmpty());
+        assertTrue(alertaService.checkAlerts("2026-2").isEmpty());
     }
 
     @Test
-    void testAlertasIndividualesIncluyenEvidenciaYEstadoDelPlan() throws Exception {
+    void testAlertasIndividualesEvaluanSoloPlanesActivos() throws Exception {
         PlanAcademico planBorrador = planService.createPlan("Borrador", 2026, "2026-2");
         Evidencia evidenciaBorrador = planService.addRecord(nuevoRegistro(planBorrador));
+
+        Evidencia evidenciaActivaSinArchivo = registroEnSeguimiento();
 
         Evidencia evidenciaEntregadaSinArchivo = registroEnSeguimiento();
         evidenciaEntregadaSinArchivo.setIdEstatus(ESTATUS_ENTREGADO);
@@ -400,15 +401,16 @@ class BackendServicesTest {
 
         List<AlertaItem> items = alertaService.getAlertItems("2026-2");
 
+        assertTrue(items.stream().noneMatch(item ->
+                item.idEvidencia() == evidenciaBorrador.getIdEvidencia()));
         assertTrue(items.stream().anyMatch(item ->
-                item.idEvidencia() == evidenciaBorrador.getIdEvidencia()
-                        && item.idPlanAcademico() == planBorrador.getIdPlanAcademico()
-                        && !item.planActivo()
+                item.idEvidencia() == evidenciaActivaSinArchivo.getIdEvidencia()
+                        && item.planActivo()
                         && item.regla() == AlertaItem.Regla.SIN_DOCUMENTOS
-                        && item.clave().equals(evidenciaBorrador.getIdEvidencia() + ":SIN_DOCUMENTOS")
+                        && item.clave().equals(evidenciaActivaSinArchivo.getIdEvidencia() + ":SIN_DOCUMENTOS")
                         && item.mensaje().contains("Sin documento")));
         assertTrue(items.stream().anyMatch(item ->
-                item.idEvidencia() == evidenciaBorrador.getIdEvidencia()
+                item.idEvidencia() == evidenciaActivaSinArchivo.getIdEvidencia()
                         && item.regla() == AlertaItem.Regla.PENDIENTE_EN_PROCESO
                         && item.mensaje().contains("Pendiente")));
         assertTrue(items.stream().anyMatch(item ->
@@ -463,9 +465,34 @@ class BackendServicesTest {
     }
 
     @Test
+    void testQuitarDocumentoReportaArchivoSiNoSePuedeBorrarEnDisco() throws Exception {
+        Evidencia registro = registroEnSeguimiento();
+        evidenciaService.updateTracking(registro, List.of(crearPdf("bloqueado.pdf")), null);
+        Documento doc = evidenciaService.findById(registro.getIdEvidencia()).orElseThrow().getDocumentos().get(0);
+
+        DocumentoService documentoServiceConFalloBorrado = new DocumentoService(
+                new DocumentoDAO(), tempDir.resolve("archivos_adjuntos").toString()) {
+            @Override
+            public boolean deleteFile(Documento documento) {
+                return false;
+            }
+        };
+        EvidenciaService servicioConFalloBorrado = new EvidenciaService(
+                new EvidenciaDAO(), documentoServiceConFalloBorrado, alertaService);
+
+        List<String> failedNames = servicioConFalloBorrado.updateTracking(registro, null, List.of(doc));
+
+        assertEquals(1, failedNames.size());
+        assertTrue(failedNames.get(0).contains("bloqueado.pdf"));
+        assertTrue(failedNames.get(0).contains(doc.getRutaAlmacenamiento()));
+        assertTrue(evidenciaService.findById(registro.getIdEvidencia()).orElseThrow().getDocumentos().isEmpty());
+    }
+
+    @Test
     void testMarcarAlertaComoLeidaOcultaEnSesionSinBorrarResumen() throws Exception {
         PlanAcademico plan = planService.createPlan("Plan alertas leidas", 2026, "2026-2");
         planService.addRecord(nuevoRegistro(plan));
+        planService.activatePlan(plan.getIdPlanAcademico());
 
         List<AlertaItem> todas = alertaService.refreshAlertItems("2026-2");
         assertEquals(2, todas.size());

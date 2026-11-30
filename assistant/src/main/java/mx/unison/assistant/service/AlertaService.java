@@ -73,7 +73,7 @@ public class AlertaService {
             items.add(new RecordatorioItem(
                     "Vence pronto",
                     "Evidencias con fecha límite hoy o mañana",
-                    "Tienes " + dueWithin24Hours.size() + " evidencia(s) pendiente(s) por vencer en las próximas 24 horas.",
+                    "Tienes " + dueWithin24Hours.size() + " evidencia(s) pendiente(s) que vence(n) hoy o mañana.",
                     true,
                     dueWithin24Hours
             ));
@@ -137,7 +137,7 @@ public class AlertaService {
     }
 
     /**
-     * Inspecciona todas las evidencias en la base de datos bajo las 4 reglas del RF-19,
+     * Inspecciona las evidencias de planes activos bajo las 4 reglas del RF-19,
      * persiste los resúmenes activos en {@code Alertas} y devuelve los mensajes generados.
      */
     public List<String> checkAlerts() throws SQLException {
@@ -217,7 +217,7 @@ public class AlertaService {
     }
 
     public List<AlertaItem> getAlertItems(String currentPeriod) throws SQLException {
-        List<Evidencia> evidencias = evidenciaDAO.findAll();
+        List<Evidencia> evidencias = evidenciaDAO.findActive();
         List<AlertaItem> items = new ArrayList<>();
 
         for (Evidencia evidencia : evidencias) {
