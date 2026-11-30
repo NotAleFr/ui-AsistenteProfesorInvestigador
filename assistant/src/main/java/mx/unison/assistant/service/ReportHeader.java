@@ -7,7 +7,6 @@ final class ReportHeader {
     static final String FACULTY_LINE =
             "FACULTAD INTERDISCIPLINARIA DE INGENIERÍA · DEPARTAMENTO DE INGENIERÍA INDUSTRIAL · CAMPUS HERMOSILLO";
     static final String ACADEMIC_NAME = "Dra. Mery Helen Pesantes Espinoza";
-    static final String PRODEP_STATUS = "Sí";
     static final String ACADEMIC_CATEGORY = "Profesor-Investigador Titular";
 
     private ReportHeader() {

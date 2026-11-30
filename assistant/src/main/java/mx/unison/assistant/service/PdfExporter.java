@@ -109,10 +109,12 @@ class PdfExporter {
         PdfPTable metadataTable = new PdfPTable(new float[] { 1, 3, 1, 3 });
         metadataTable.setWidthPercentage(100);
         metadataTable.setSpacingAfter(10);
+        // Como en el diseño: Académico arriba y Categoría abajo, Formato a la derecha
         addMetadataPair(metadataTable, "Académico:", ReportHeader.ACADEMIC_NAME, fonts);
-        addMetadataPair(metadataTable, "PRODEP Vigente:", ReportHeader.PRODEP_STATUS, fonts);
-        addMetadataPair(metadataTable, "Categoría:", ReportHeader.ACADEMIC_CATEGORY, fonts);
         addMetadataPair(metadataTable, "Formato:", FORMAT_LABEL, fonts);
+        addMetadataPair(metadataTable, "Categoría:", ReportHeader.ACADEMIC_CATEGORY, fonts);
+        // Rellena la fila incompleta para que la tabla no la descarte
+        metadataTable.completeRow();
         document.add(metadataTable);
     }
 

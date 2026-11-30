@@ -170,9 +170,10 @@ public class ReportesView extends JPanel {
             BorderFactory.createEmptyBorder(10, 0, 10, 0)
         ));
         metaRow.add(new JLabel("<html><b>Académico:</b> Dra. Mery Helen Pesantes Espinoza</html>"));
-        metaRow.add(new JLabel("<html><b>PRODEP Vigente:</b> Sí</html>"));
-        metaRow.add(new JLabel("<html><b>Categoría:</b> Profesor-Investigador Titular</html>"));
         metaRow.add(new JLabel("<html><b>Formato:</b> Anexo 5 — Reglamento PEDPD</html>"));
+        metaRow.add(new JLabel("<html><b>Categoría:</b> Profesor-Investigador Titular</html>"));
+        // Celda vacía: la segunda fila solo lleva Categoría
+        metaRow.add(new JLabel());
 
         docHeader.add(uniLabel);
         docHeader.add(Box.createVerticalStrut(16));

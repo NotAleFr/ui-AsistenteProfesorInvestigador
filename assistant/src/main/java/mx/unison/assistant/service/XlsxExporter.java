@@ -97,8 +97,8 @@ public class XlsxExporter {
         writeMergedBannerRow(sheet, 1, 18, ReportHeader.FACULTY_LINE, styles.metaValue, lastColumnIndex);
         writeMergedBannerRow(sheet, 2, 20, reportSpec.subtitle(), styles.subtitle, lastColumnIndex);
 
-        writeMetadataRow(sheet, styles, 4, "Académico:", ReportHeader.ACADEMIC_NAME, "PRODEP Vigente:", ReportHeader.PRODEP_STATUS);
-        writeMetadataRow(sheet, styles, 5, "Categoría:", ReportHeader.ACADEMIC_CATEGORY, "Formato:", reportSpec.formatLabel());
+        writeMetadataRow(sheet, styles, 4, "Académico:", ReportHeader.ACADEMIC_NAME, "Formato:", reportSpec.formatLabel());
+        writeMetadataRow(sheet, styles, 5, "Categoría:", ReportHeader.ACADEMIC_CATEGORY, null, null);
     }
 
     private void writeMergedBannerRow(
@@ -131,6 +131,10 @@ public class XlsxExporter {
         writeTextCell(row, 1, leftValue, styles.metaValue);
         sheet.addMergedRegion(new CellRangeAddress(rowIndex, rowIndex, 1, 2));
 
+        // La fila de Categoría no lleva dato a la derecha
+        if (rightLabel == null) {
+            return;
+        }
         writeTextCell(row, 3, rightLabel, styles.metaLabel);
         writeTextCell(row, 4, rightValue, styles.metaValue);
         sheet.addMergedRegion(new CellRangeAddress(rowIndex, rowIndex, 4, TABLE_COLUMNS.length - 1));
