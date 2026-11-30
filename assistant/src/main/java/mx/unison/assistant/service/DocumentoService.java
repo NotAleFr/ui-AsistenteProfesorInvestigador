@@ -10,6 +10,7 @@ import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -181,6 +182,38 @@ public class DocumentoService {
             return dataDir.resolve(storedPath);
         }
         return attachmentsDir.resolve(storedPath);
+    }
+
+    // Revisa si un archivo de salida quedaría dentro de la carpeta de adjuntos de la app.
+    // No sigue el enlace del archivo final: cuenta dónde queda la entrada, no a dónde apunta.
+    public boolean isInsideAttachmentsDir(Path outputFile) throws IOException {
+        Path absoluteFile = outputFile.toAbsolutePath().normalize();
+        Path parentFolder = absoluteFile.getParent();
+        if (parentFolder == null || absoluteFile.getFileName() == null) {
+            return false;
+        }
+        Path resolvedFile = resolveThroughExistingFolder(parentFolder).resolve(absoluteFile.getFileName());
+        Path resolvedAttachmentsDir = resolveThroughExistingFolder(Paths.get(baseAttachmentsPath).toAbsolutePath().normalize());
+        return resolvedFile.startsWith(resolvedAttachmentsDir);
+    }
+
+    // toRealPath falla con carpetas que todavía no existen: se resuelve la carpeta existente
+    // más cercana y se le agregan las partes que faltan
+    private static Path resolveThroughExistingFolder(Path folder) throws IOException {
+        Path existingFolder = folder;
+        List<Path> missingParts = new ArrayList<>();
+        while (existingFolder != null && !Files.exists(existingFolder)) {
+            missingParts.add(0, existingFolder.getFileName());
+            existingFolder = existingFolder.getParent();
+        }
+        if (existingFolder == null) {
+            return folder;
+        }
+        Path resolvedFolder = existingFolder.toRealPath();
+        for (Path missingPart : missingParts) {
+            resolvedFolder = resolvedFolder.resolve(missingPart);
+        }
+        return resolvedFolder;
     }
 
     /**

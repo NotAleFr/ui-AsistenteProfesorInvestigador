@@ -28,12 +28,6 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
  */
 public class XlsxExporter {
 
-    private static final String INSTITUTION_LINE = "UNIVERSIDAD DE SONORA";
-    private static final String FACULTY_LINE =
-            "FACULTAD INTERDISCIPLINARIA DE INGENIERÍA · DEPARTAMENTO DE INGENIERÍA INDUSTRIAL · CAMPUS HERMOSILLO";
-    private static final String ACADEMIC_NAME = "Dra. Mery Helen Pesantes Espinoza";
-    private static final String PRODEP_STATUS = "Sí";
-    private static final String ACADEMIC_CATEGORY = "Profesor-Investigador Titular";
     private static final String ANNUAL_FORMAT_LABEL = "Anexo 5 — Reglamento PEDPD";
     private static final String PERIOD_FORMAT_LABEL = "Concentrado semestral de evidencias";
     private static final String EMPTY_REPORT_MESSAGE = "No hay evidencias en estatus Entregado para este periodo.";
@@ -99,12 +93,12 @@ public class XlsxExporter {
     private void writeDocumentHeader(Sheet sheet, SheetStyles styles, ReportSpec reportSpec) {
         int lastColumnIndex = TABLE_COLUMNS.length - 1;
 
-        writeMergedBannerRow(sheet, 0, 22, INSTITUTION_LINE, styles.institution, lastColumnIndex);
-        writeMergedBannerRow(sheet, 1, 18, FACULTY_LINE, styles.metaValue, lastColumnIndex);
+        writeMergedBannerRow(sheet, 0, 22, ReportHeader.INSTITUTION_LINE, styles.institution, lastColumnIndex);
+        writeMergedBannerRow(sheet, 1, 18, ReportHeader.FACULTY_LINE, styles.metaValue, lastColumnIndex);
         writeMergedBannerRow(sheet, 2, 20, reportSpec.subtitle(), styles.subtitle, lastColumnIndex);
 
-        writeMetadataRow(sheet, styles, 4, "Académico:", ACADEMIC_NAME, "PRODEP Vigente:", PRODEP_STATUS);
-        writeMetadataRow(sheet, styles, 5, "Categoría:", ACADEMIC_CATEGORY, "Formato:", reportSpec.formatLabel());
+        writeMetadataRow(sheet, styles, 4, "Académico:", ReportHeader.ACADEMIC_NAME, "PRODEP Vigente:", ReportHeader.PRODEP_STATUS);
+        writeMetadataRow(sheet, styles, 5, "Categoría:", ReportHeader.ACADEMIC_CATEGORY, "Formato:", reportSpec.formatLabel());
     }
 
     private void writeMergedBannerRow(

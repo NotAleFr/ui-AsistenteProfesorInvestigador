@@ -4,6 +4,7 @@ import java.awt.*;
 import java.io.File;
 import java.math.BigDecimal;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Year;
@@ -13,6 +14,7 @@ import javax.swing.*;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.DefaultTableModel;
 
+import mx.unison.assistant.model.ArchivosReporteAnual;
 import mx.unison.assistant.model.Evidencia;
 import mx.unison.assistant.service.AppServices;
 import mx.unison.assistant.service.ReporteService;
@@ -27,11 +29,14 @@ public class ReportesView extends JPanel {
     private final JLabel reportSubtitle = new JLabel();
     private final JLabel emptyNoticeLabel = new JLabel();
     private final JButton exportExcelButton;
+    private final JButton exportAnnualButton;
 
     private DefaultTableModel previewModel;
     private int selectedYear = Year.now().getValue();
     private List<Evidencia> currentEvidences = List.of();
     private boolean updatingYearCombo;
+    // true si falló la consulta del año: la tabla vacía no significa que el año no tenga evidencias
+    private boolean yearLoadFailed;
 
     public ReportesView(AppServices services) {
         this.services = services;
@@ -39,10 +44,11 @@ public class ReportesView extends JPanel {
         Ui.applyViewStyle(this);
 
         exportExcelButton = Ui.secondaryButton("Exportar Excel (.xlsx)", () -> onExportExcel());
+        exportAnnualButton = Ui.primaryButton("Exportar reporte anual", () -> onExport());
 
         PageHeader header = new PageHeader("Reporte de evidencia anual");
         header.addAction(exportExcelButton);
-        header.addAction(Ui.primaryButton("Exportar reporte anual", () -> onExport()));
+        header.addAction(exportAnnualButton);
 
         JPanel top = new JPanel(new BorderLayout());
         top.setOpaque(false);
@@ -216,10 +222,12 @@ public class ReportesView extends JPanel {
         reportSubtitle.setText("Informe anual de las actividades académicas para el año escolar " + year);
 
         previewModel.setRowCount(0);
+        yearLoadFailed = false;
         try {
             currentEvidences = services.reportes.getAnnualReport(year);
         } catch (SQLException e) {
             currentEvidences = List.of();
+            yearLoadFailed = true;
             showError("No se pudieron cargar las evidencias del año " + year + ": " + e.getMessage());
         }
 
@@ -241,6 +249,10 @@ public class ReportesView extends JPanel {
     }
 
     public void onExportExcel() {
+        if (yearLoadFailed) {
+            showYearNotLoadedError();
+            return;
+        }
         if (currentEvidences.isEmpty()) {
             boolean proceed = Ui.confirm(
                 this,
@@ -279,8 +291,7 @@ public class ReportesView extends JPanel {
     }
 
     private void runExcelExportInBackground(int year, Path destinationPath) {
-        exportExcelButton.setEnabled(false);
-        setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+        setExportRunning(true);
 
         SwingWorker<Path, Void> exportWorker = new SwingWorker<>() {
             @Override
@@ -290,8 +301,7 @@ public class ReportesView extends JPanel {
 
             @Override
             protected void done() {
-                exportExcelButton.setEnabled(true);
-                setCursor(Cursor.getDefaultCursor());
+                setExportRunning(false);
                 try {
                     Path savedPath = get();
                     Ui.info(
@@ -311,8 +321,112 @@ public class ReportesView extends JPanel {
         exportWorker.execute();
     }
 
+    // Concentrado anual (RF-18): un PDF con las evidencias entregadas y un ZIP con sus adjuntos
     public void onExport() {
-        Ui.info(this, "Exportar reporte anual", "Se exportará el reporte anual " + selectedYear + " (PDF + ZIP de adjuntos).");
+        if (yearLoadFailed) {
+            showYearNotLoadedError();
+            return;
+        }
+        int year = selectedYear;
+        if (currentEvidences.isEmpty()) {
+            boolean proceed = Ui.confirm(
+                this,
+                "El concentrado anual de " + year + " está vacío: no hay evidencias en estatus \"Entregado\".\n"
+                    + "¿Deseas exportarlo de todos modos?"
+            );
+            if (!proceed) {
+                return;
+            }
+        }
+
+        Path pdfPath = choosePdfDestination(year);
+        if (pdfPath == null) {
+            return;
+        }
+        Path zipPath = ReporteService.zipPathFor(pdfPath);
+        if (!Ui.confirm(this, describeAnnualDestinations(pdfPath, zipPath))) {
+            return;
+        }
+
+        runAnnualExportInBackground(year, pdfPath);
+    }
+
+    private Path choosePdfDestination(int year) {
+        JFileChooser fileChooser = new JFileChooser();
+        fileChooser.setDialogTitle("Guardar reporte anual (PDF + ZIP de adjuntos)");
+        fileChooser.setFileFilter(new FileNameExtensionFilter("Documento PDF (*.pdf)", "pdf"));
+        fileChooser.setSelectedFile(new File("reporte_anual_" + year + ".pdf"));
+
+        int selection = fileChooser.showSaveDialog(this);
+        if (selection != JFileChooser.APPROVE_OPTION) {
+            return null;
+        }
+        return ReporteService.normalizePdfPath(fileChooser.getSelectedFile().toPath());
+    }
+
+    private static String describeAnnualDestinations(Path pdfPath, Path zipPath) {
+        return "Se guardarán dos archivos:\n"
+            + describeDestination(pdfPath) + "\n"
+            + describeDestination(zipPath) + "\n\n"
+            + "¿Deseas continuar?";
+    }
+
+    private static String describeDestination(Path path) {
+        // Un enlace roto también cuenta como archivo existente: se reemplazaría
+        if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+            return "• " + path.toAbsolutePath() + " (ya existe, se reemplazará)";
+        }
+        return "• " + path.toAbsolutePath();
+    }
+
+    private void runAnnualExportInBackground(int year, Path pdfPath) {
+        setExportRunning(true);
+
+        SwingWorker<ArchivosReporteAnual, Void> exportWorker = new SwingWorker<>() {
+            @Override
+            protected ArchivosReporteAnual doInBackground() throws Exception {
+                return services.reportes.exportAnnualReport(year, pdfPath);
+            }
+
+            @Override
+            protected void done() {
+                setExportRunning(false);
+                try {
+                    ArchivosReporteAnual savedFiles = get();
+                    Ui.info(
+                        ReportesView.this,
+                        "Reporte exportado",
+                        "Se guardó el reporte anual " + year + " en:\n"
+                            + savedFiles.getArchivoPdf() + "\n"
+                            + savedFiles.getArchivoZip()
+                    );
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    showError("La exportación del reporte anual fue interrumpida. Intenta de nuevo.");
+                } catch (ExecutionException e) {
+                    Throwable cause = e.getCause() != null ? e.getCause() : e;
+                    showError("No se pudo exportar el reporte anual:\n" + cause.getMessage()
+                        + "\n\nRevisa el problema e intenta de nuevo.");
+                }
+            }
+        };
+        exportWorker.execute();
+    }
+
+    // Mientras corre una exportación no se puede iniciar otra
+    private void setExportRunning(boolean running) {
+        exportExcelButton.setEnabled(!running);
+        exportAnnualButton.setEnabled(!running);
+        if (running) {
+            setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+        } else {
+            setCursor(Cursor.getDefaultCursor());
+        }
+    }
+
+    private void showYearNotLoadedError() {
+        showError("No se pudieron cargar las evidencias del año " + selectedYear
+            + ", así que no se puede exportar. Vuelve a elegir el año e intenta de nuevo.");
     }
 
     private void showError(String message) {

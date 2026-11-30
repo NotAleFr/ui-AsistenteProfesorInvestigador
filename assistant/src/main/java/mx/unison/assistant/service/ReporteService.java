@@ -1,16 +1,24 @@
 package mx.unison.assistant.service;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.sql.SQLException;
 import java.time.Year;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import mx.unison.assistant.data.EvidenciaDAO;
+import mx.unison.assistant.model.ArchivosReporteAnual;
 import mx.unison.assistant.model.Documento;
 import mx.unison.assistant.model.Evidencia;
 
@@ -20,17 +28,19 @@ import mx.unison.assistant.model.Evidencia;
 public class ReporteService {
 
     private static final String XLSX_EXTENSION = ".xlsx";
+    private static final String PDF_EXTENSION = ".pdf";
+    private static final String ZIP_SUFFIX = "_adjuntos.zip";
+    private static final String TEMP_FILE_SUFFIX = ".tmp";
 
     private final EvidenciaDAO evidenciaDAO;
-    private final XlsxExporter xlsxExporter;
+    private final DocumentoService documentoService;
+    private final XlsxExporter xlsxExporter = new XlsxExporter();
+    private final PdfExporter pdfExporter = new PdfExporter();
+    private final ZipExporter zipExporter = new ZipExporter();
 
-    public ReporteService(EvidenciaDAO evidenciaDAO) {
-        this(evidenciaDAO, new XlsxExporter());
-    }
-
-    public ReporteService(EvidenciaDAO evidenciaDAO, XlsxExporter xlsxExporter) {
+    public ReporteService(EvidenciaDAO evidenciaDAO, DocumentoService documentoService) {
         this.evidenciaDAO = evidenciaDAO;
-        this.xlsxExporter = xlsxExporter;
+        this.documentoService = documentoService;
     }
 
     /**
@@ -84,6 +94,174 @@ public class ReporteService {
         List<Evidencia> deliveredEvidences = getPeriodSummary(period);
         xlsxExporter.writePeriodSummary(period.trim(), deliveredEvidences, normalizedFile);
         return normalizedFile;
+    }
+
+    // Exporta el concentrado anual (RF-18): el PDF elegido y, junto a él, el ZIP con los adjuntos.
+    // Los dos se escriben primero como temporales; si algo falla, los archivos que ya existían no cambian.
+    public ArchivosReporteAnual exportAnnualReport(int year, Path chosenPdfFile) throws SQLException, IOException {
+        Path pdfFile = normalizePdfPath(chosenPdfFile).toAbsolutePath().normalize();
+        Path zipFile = zipPathFor(pdfFile);
+        checkDestinationIsOutsideAttachments(pdfFile);
+        checkDestinationIsOutsideAttachments(zipFile);
+
+        List<Evidencia> deliveredEvidences = getAnnualReport(year);
+        Map<String, Path> zipEntries = collectAttachments(deliveredEvidences);
+
+        Path destinationFolder = pdfFile.getParent();
+        Files.createDirectories(destinationFolder);
+        Path tempPdfFile = createTempFileNextTo(pdfFile);
+        Path tempZipFile = null;
+        try {
+            tempZipFile = createTempFileNextTo(zipFile);
+            pdfExporter.writeAnnualReport(year, deliveredEvidences, tempPdfFile);
+            zipExporter.writeZip(zipEntries, tempZipFile);
+            publishBothFiles(tempPdfFile, pdfFile, tempZipFile, zipFile);
+        } finally {
+            Files.deleteIfExists(tempPdfFile);
+            if (tempZipFile != null) {
+                Files.deleteIfExists(tempZipFile);
+            }
+        }
+        return new ArchivosReporteAnual(pdfFile, zipFile);
+    }
+
+    // reporte.pdf -> reporte_adjuntos.zip en la misma carpeta
+    public static Path zipPathFor(Path pdfFile) {
+        Path normalizedPdfFile = normalizePdfPath(pdfFile);
+        String pdfFileName = normalizedPdfFile.getFileName().toString();
+        String baseName = pdfFileName.substring(0, pdfFileName.length() - PDF_EXTENSION.length());
+        return normalizedPdfFile.resolveSibling(baseName + ZIP_SUFFIX);
+    }
+
+    public static Path normalizePdfPath(Path outputFile) {
+        if (outputFile == null || outputFile.getFileName() == null) {
+            throw new IllegalArgumentException("Selecciona un archivo de destino para exportar el reporte en PDF.");
+        }
+        String fileName = outputFile.getFileName().toString();
+        if (fileName.toLowerCase(Locale.ROOT).endsWith(PDF_EXTENSION)) {
+            return outputFile;
+        }
+        return outputFile.resolveSibling(fileName + PDF_EXTENSION);
+    }
+
+    private void checkDestinationIsOutsideAttachments(Path outputFile) throws IOException {
+        if (documentoService.isInsideAttachmentsDir(outputFile)) {
+            throw new IllegalArgumentException(
+                    "Elige una carpeta fuera de la carpeta de adjuntos de la aplicación para guardar el reporte.");
+        }
+    }
+
+    // Arma las entradas del ZIP: Categoría/Id - Título/archivo. Falla si falta algún adjunto (CU-08).
+    private Map<String, Path> collectAttachments(List<Evidencia> deliveredEvidences) throws IOException {
+        Map<String, Path> zipEntries = new LinkedHashMap<>();
+        Set<String> usedEntryNames = new HashSet<>();
+        for (Evidencia evidence : deliveredEvidences) {
+            String evidenceFolder = ZipExporter.cleanFolderName(evidence.getNombreCategoria()) + "/"
+                    + ZipExporter.cleanFolderName(evidence.getIdEvidencia() + " - " + evidence.getTitulo());
+            for (Documento document : evidence.getDocumentos()) {
+                Path attachmentFile = findAttachmentFile(evidence, document);
+                String fileName = ZipExporter.cleanFileName(document.getNombreOriginal());
+                String entryName = ZipExporter.uniqueEntryName(evidenceFolder, fileName, usedEntryNames);
+                zipEntries.put(entryName, attachmentFile);
+            }
+        }
+        return zipEntries;
+    }
+
+    private Path findAttachmentFile(Evidencia evidence, Documento document) throws IOException {
+        String missingFileMessage = "No se encontró el archivo adjunto \"" + document.getNombreOriginal()
+                + "\" de la evidencia \"" + evidence.getTitulo() + "\". Revisa que siga en la carpeta de adjuntos.";
+        String storedPath = document.getRutaAlmacenamiento();
+        if (storedPath == null || storedPath.isBlank()) {
+            throw new IOException(missingFileMessage);
+        }
+        Path attachmentFile;
+        try {
+            attachmentFile = documentoService.resolveFile(document);
+        } catch (InvalidPathException e) {
+            throw new IOException(missingFileMessage, e);
+        }
+        if (!Files.isRegularFile(attachmentFile) || !Files.isReadable(attachmentFile)) {
+            throw new IOException(missingFileMessage);
+        }
+        return attachmentFile;
+    }
+
+    private static Path createTempFileNextTo(Path finalFile) throws IOException {
+        String prefix = finalFile.getFileName().toString() + ".";
+        return Files.createTempFile(finalFile.getParent(), prefix, TEMP_FILE_SUFFIX);
+    }
+
+    // Mueve los temporales a su lugar. Si el segundo falla, regresa el primero como estaba.
+    private void publishBothFiles(Path tempPdfFile, Path pdfFile, Path tempZipFile, Path zipFile) throws IOException {
+        Path pdfBackup = moveExistingToBackup(pdfFile);
+        try {
+            Files.move(tempPdfFile, pdfFile, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            restoreBackup(pdfBackup, pdfFile, e);
+            throw e;
+        }
+
+        Path zipBackup;
+        try {
+            zipBackup = moveExistingToBackup(zipFile);
+        } catch (IOException e) {
+            undoPublishedFile(pdfFile, pdfBackup, e);
+            throw e;
+        }
+        try {
+            Files.move(tempZipFile, zipFile, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            restoreBackup(zipBackup, zipFile, e);
+            undoPublishedFile(pdfFile, pdfBackup, e);
+            throw e;
+        }
+
+        deleteBackup(pdfBackup);
+        deleteBackup(zipBackup);
+    }
+
+    // NOFOLLOW_LINKS: si la ruta es un enlace (aunque esté roto) se respalda el enlace mismo
+    private static Path moveExistingToBackup(Path file) throws IOException {
+        if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+            return null;
+        }
+        String prefix = file.getFileName().toString() + ".respaldo.";
+        Path backupFile = Files.createTempFile(file.getParent(), prefix, TEMP_FILE_SUFFIX);
+        Files.move(file, backupFile, StandardCopyOption.REPLACE_EXISTING);
+        return backupFile;
+    }
+
+    private static void undoPublishedFile(Path publishedFile, Path backupFile, IOException originalError) {
+        try {
+            Files.deleteIfExists(publishedFile);
+        } catch (IOException cleanupError) {
+            originalError.addSuppressed(cleanupError);
+        }
+        restoreBackup(backupFile, publishedFile, originalError);
+    }
+
+    private static void restoreBackup(Path backupFile, Path originalFile, IOException originalError) {
+        if (backupFile == null) {
+            return;
+        }
+        try {
+            Files.move(backupFile, originalFile, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException restoreError) {
+            originalError.addSuppressed(restoreError);
+        }
+    }
+
+    private static void deleteBackup(Path backupFile) {
+        if (backupFile == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(backupFile);
+        } catch (IOException e) {
+            // El reporte ya quedó guardado; un respaldo que no se pudo borrar no cambia el resultado
+            e.printStackTrace();
+        }
     }
 
     /**
