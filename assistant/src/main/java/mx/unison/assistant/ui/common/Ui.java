@@ -1,9 +1,12 @@
 package mx.unison.assistant.ui.common;
 
 import java.awt.*;
+import java.util.ArrayList;
+import java.util.List;
 import javax.swing.*;
 import javax.swing.border.Border;
 import javax.swing.table.DefaultTableCellRenderer;
+import mx.unison.assistant.model.Opcion;
 
 // Helpers chicos para no repetir tanto código de Swing en cada vista y diálogo
 public class Ui {
@@ -19,17 +22,39 @@ public class Ui {
 
     // Texto del cuadro PEDPD con la definición y la acreditación. No imprime las partes vacías
     public static String typeInfoText(String definition, String accreditation) {
-        String text = "";
+        return typeInfoText(definition, accreditation, List.of());
+    }
+
+    // Texto del cuadro PEDPD con definición, acreditación y opciones de referencia en solo lectura
+    public static String typeInfoText(String definition, String accreditation, List<Opcion> options) {
+        List<String> sections = new ArrayList<>();
         if (definition != null && !definition.isBlank()) {
-            text = definition + "\n\n";
+            sections.add(definition.trim());
         }
         if (accreditation != null && !accreditation.isBlank()) {
-            text = text + "Acreditación:\n" + accreditation;
+            sections.add("Acreditación:\n" + accreditation.trim());
         }
-        if (text.isEmpty()) {
-            text = "Sin información de definición o acreditación para este tipo de actividad.";
+        String optionsSection = formatOptionsSection(options);
+        if (!optionsSection.isEmpty()) {
+            sections.add(optionsSection);
         }
-        return text;
+        if (sections.isEmpty()) {
+            return "Sin información de definición o acreditación para este tipo de actividad.";
+        }
+        return String.join("\n\n", sections);
+    }
+
+    private static String formatOptionsSection(List<Opcion> options) {
+        if (options == null || options.isEmpty()) {
+            return "";
+        }
+        StringBuilder builder = new StringBuilder("Opciones / Criterios:");
+        for (Opcion option : options) {
+            if (option != null) {
+                builder.append("\n- ").append(option.getFormattedLabel());
+            }
+        }
+        return builder.length() == "Opciones / Criterios:".length() ? "" : builder.toString();
     }
 
     public static void applyViewStyle(JPanel panel) {
