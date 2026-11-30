@@ -245,7 +245,11 @@ public class ReportesView extends JPanel {
         }
 
         boolean hasRows = !currentEvidences.isEmpty();
-        emptyNoticeLabel.setText("No hay evidencias en estatus \"Entregado\" para el año " + year + ".");
+        if (yearLoadFailed) {
+            emptyNoticeLabel.setText("No se pudieron cargar las evidencias del año " + year + ".");
+        } else {
+            emptyNoticeLabel.setText("No hay evidencias en estatus \"Entregado\" para el año " + year + ".");
+        }
         emptyNoticeLabel.setVisible(!hasRows);
     }
 

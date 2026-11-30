@@ -245,7 +245,17 @@ public class ReporteService {
         // Se revisa otra vez: la carpeta pudo aparecer mientras se generaba el reporte
         checkIsNotFolder(file);
         Path backupFile = Files.createTempFile(file.getParent(), BACKUP_FILE_PREFIX, TEMP_FILE_SUFFIX);
-        Files.move(file, backupFile, StandardCopyOption.REPLACE_EXISTING);
+        try {
+            Files.move(file, backupFile, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            // No se pudo respaldar: se borra el temporal vacío para no dejarlo en la carpeta
+            try {
+                Files.deleteIfExists(backupFile);
+            } catch (IOException cleanupError) {
+                e.addSuppressed(cleanupError);
+            }
+            throw e;
+        }
         return backupFile;
     }
 
@@ -315,7 +325,7 @@ public class ReporteService {
     }
 
     public static Path normalizeXlsxPath(Path outputFile) {
-        if (outputFile == null) {
+        if (outputFile == null || outputFile.getFileName() == null) {
             throw new IllegalArgumentException("Selecciona un archivo de destino para exportar a Excel.");
         }
         String fileName = outputFile.getFileName().toString();
