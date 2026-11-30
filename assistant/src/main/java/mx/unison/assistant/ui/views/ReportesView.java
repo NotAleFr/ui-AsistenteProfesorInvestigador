@@ -27,22 +27,6 @@ import mx.unison.assistant.ui.common.PageHeader;
 import mx.unison.assistant.ui.common.Ui;
 
 
-<<<<<<< HEAD
-public class ReportesView extends JPanel {
-    final AppServices services;
-
-    //arreglar combo box
-    JComboBox<String> yearCombo = new JComboBox<>(SampleData.getYears());
-    JLabel reportSubtitle = new JLabel();
-    DefaultTableModel previewModel;
-    int selectedYear = Integer.parseInt(SampleData.getYears()[0]);
-    int idPlanActivo;
-    PlanAcademico planAExportar;
-    //ERROR HANDLING: si no hay plan a exportar
-    boolean estaPlanDisponible;
-
-    public ReportesView(AppServices services) {
-=======
     private final AppServices services;
 
     private final JComboBox<Integer> yearCombo = new JComboBox<>();
@@ -57,7 +41,6 @@ public class ReportesView extends JPanel {
 
     public ReportesView(AppServices services) {
         this.services = services;
->>>>>>> 60c7f69 (feat(ui): conecta ReportesView a la BD y agrega exportacion a Excel)
         setLayout(new BorderLayout());
         this.services = services; 
         this.estaPlanDisponible = false;
