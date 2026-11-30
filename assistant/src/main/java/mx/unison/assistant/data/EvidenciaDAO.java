@@ -149,6 +149,46 @@ public class EvidenciaDAO {
     }
 
     /**
+     * Obtiene las evidencias entregadas de planes activos para un año calendario (RF-17, RF-18).
+     */
+    public List<Evidencia> findDeliveredByAnio(int anio) throws SQLException {
+        String sql = BASE_SELECT
+                + "WHERE p.Activo = 1 AND est.NombreEstatus = 'Entregado' AND e.Anio = ? "
+                + "ORDER BY c.IdCategoria ASC, e.Periodo ASC, e.IdEvidencia ASC";
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, anio);
+            return readEvidencesWithDocuments(conn, ps);
+        }
+    }
+
+    /**
+     * Obtiene las evidencias entregadas de planes activos para un periodo escolar (RF-16).
+     */
+    public List<Evidencia> findDeliveredByPeriodo(String periodo) throws SQLException {
+        String sql = BASE_SELECT
+                + "WHERE p.Activo = 1 AND est.NombreEstatus = 'Entregado' AND e.Periodo = ? "
+                + "ORDER BY c.IdCategoria ASC, e.IdEvidencia ASC";
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, periodo);
+            return readEvidencesWithDocuments(conn, ps);
+        }
+    }
+
+    private List<Evidencia> readEvidencesWithDocuments(Connection conn, PreparedStatement ps) throws SQLException {
+        List<Evidencia> evidences = new ArrayList<>();
+        try (ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                Evidencia evidence = mapRow(rs);
+                evidence.setDocumentos(documentoDAO.findByEvidencia(conn, evidence.getIdEvidencia()));
+                evidences.add(evidence);
+            }
+        }
+        return evidences;
+    }
+
+    /**
      * Busca una evidencia específica por su identificador único.
      *
      * @param idEvidencia ID de la evidencia.
