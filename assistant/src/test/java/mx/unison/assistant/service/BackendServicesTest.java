@@ -3,6 +3,8 @@ package mx.unison.assistant.service;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -20,6 +22,7 @@ import mx.unison.assistant.data.DatabaseConnection;
 import mx.unison.assistant.data.DocumentoDAO;
 import mx.unison.assistant.data.EvidenciaDAO;
 import mx.unison.assistant.data.PlanAcademicoDAO;
+import mx.unison.assistant.model.AlertaItem;
 import mx.unison.assistant.model.Categoria;
 import mx.unison.assistant.model.Documento;
 import mx.unison.assistant.model.Estatus;
@@ -27,7 +30,9 @@ import mx.unison.assistant.model.Evidencia;
 import mx.unison.assistant.model.Opcion;
 import mx.unison.assistant.model.Periodo;
 import mx.unison.assistant.model.PlanAcademico;
+import mx.unison.assistant.model.RecordatorioItem;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -54,6 +59,8 @@ class BackendServicesTest {
     private AlertaService alertaService;
     private AjustesService ajustesService;
     private DocumentoService documentoService;
+    // Los nombres de plan no se repiten, así que los helpers les agregan un número
+    private int helperPlanCount;
 
     @BeforeEach
     void setUp() {
@@ -111,10 +118,27 @@ class BackendServicesTest {
         assertThrows(IllegalArgumentException.class, () -> planService.createPlan("Plan", 2025, "2026-1"));
         assertThrows(IllegalArgumentException.class, () -> planService.createPlan("Plan", 2026, "2026-3"));
         assertThrows(IllegalArgumentException.class, () -> planService.createPlan(" ", 2026, "2026-1"));
+        assertThrows(IllegalArgumentException.class, () -> planService.createPlan("Plan", 1899, "1899-1"));
+        assertThrows(IllegalArgumentException.class, () -> planService.createPlan("Plan", 2201, "2201-1"));
 
         PlanAcademico plan = planService.createPlan("Plan 2026-1", 2026, "2026-1");
         assertFalse(plan.isActivo());
         assertEquals(List.of(plan), planService.listPlans());
+    }
+
+    @Test
+    void testCrearPlanRechazaNombreRepetido() throws Exception {
+        planService.createPlan("Plan Otoño", 2026, "2026-2");
+
+        IllegalArgumentException repeatedName = assertThrows(IllegalArgumentException.class,
+                () -> planService.createPlan("Plan Otoño", 2026, "2026-2"));
+        assertEquals("Ya existe un plan académico con ese nombre.", repeatedName.getMessage());
+        assertThrows(IllegalArgumentException.class, () -> planService.createPlan("  PLAN OTOÑO  ", 2026, "2026-1"));
+        assertThrows(IllegalArgumentException.class, () -> planService.createPlan("plan otoño", 2027, "2027-1"));
+
+        PlanAcademico otherPlan = planService.createPlan("Plan Primavera", 2026, "2026-1");
+        assertEquals("Plan Primavera", otherPlan.getNombrePlan());
+        assertEquals(2, planService.listPlans().size());
     }
 
     @Test
@@ -219,6 +243,97 @@ class BackendServicesTest {
     }
 
     @Test
+    void testFalloAlAdjuntarRevierteCambiosDeSeguimientoYAdjuntosParciales() throws Exception {
+        Evidencia registro = registroEnSeguimiento();
+        evidenciaService.updateTracking(registro, List.of(crearPdf("anterior.pdf")), null);
+        Evidencia estadoInicial = evidenciaService.findById(registro.getIdEvidencia()).get();
+        Documento documentoAnterior = estadoInicial.getDocumentos().get(0);
+        Path archivoAnterior = documentoService.resolveFile(documentoAnterior);
+        Path carpetaCategoria = archivoAnterior.getParent();
+
+        DocumentoService documentoServiceConFallo = new DocumentoService(
+                new DocumentoDAO(), tempDir.resolve("archivos_adjuntos").toString()) {
+            private int intentos = 0;
+
+            @Override
+            public Documento stageFile(File sourceFile, int idEvidencia, String categoryName)
+                    throws java.io.IOException {
+                intentos++;
+                if (intentos == 2) {
+                    throw new java.io.IOException("Error simulado al copiar segundo adjunto");
+                }
+                return super.stageFile(sourceFile, idEvidencia, categoryName);
+            }
+        };
+        EvidenciaService servicioConFallo = new EvidenciaService(
+                new EvidenciaDAO(), documentoServiceConFallo, alertaService);
+
+        Evidencia editada = evidenciaService.findById(registro.getIdEvidencia()).get();
+        editada.setTitulo("Título modificado que debe revertirse");
+        editada.setIdEstatus(ESTATUS_ENTREGADO);
+        editada.setIdOpcion(OPCION_COORDINADOR);
+
+        assertThrows(java.io.IOException.class, () -> servicioConFallo.updateTracking(
+                editada,
+                List.of(crearPdf("primero.pdf"), crearPdf("segundo.pdf")),
+                List.of(documentoAnterior)));
+
+        Evidencia trasFallo = evidenciaService.findById(registro.getIdEvidencia()).get();
+        assertEquals(estadoInicial.getTitulo(), trasFallo.getTitulo());
+        assertEquals(estadoInicial.getIdEstatus(), trasFallo.getIdEstatus());
+        assertEquals(estadoInicial.getIdOpcion(), trasFallo.getIdOpcion());
+        assertEquals(estadoInicial.getFechaModificacion(), trasFallo.getFechaModificacion());
+        assertEquals(1, trasFallo.getDocumentos().size());
+        assertEquals("anterior.pdf", trasFallo.getDocumentos().get(0).getNombreOriginal());
+        assertTrue(Files.exists(archivoAnterior));
+        try (var archivosEnDisco = Files.list(carpetaCategoria)) {
+            assertEquals(1, archivosEnDisco.count());
+        }
+    }
+
+    @Test
+    void testFalloSqlEnTransaccionDeSeguimientoRevierteTodoYPermiteReintentarSinDuplicar() throws Exception {
+        Evidencia registro = registroEnSeguimiento();
+        evidenciaService.updateTracking(registro, List.of(crearPdf("anterior.pdf")), null);
+        Evidencia estadoInicial = evidenciaService.findById(registro.getIdEvidencia()).get();
+        Documento documentoAnterior = estadoInicial.getDocumentos().get(0);
+        Path archivoAnterior = documentoService.resolveFile(documentoAnterior);
+        Path carpetaCategoria = archivoAnterior.getParent();
+        File archivoNuevo = crearPdf("nuevo.pdf");
+
+        Evidencia conOpcionInvalida = evidenciaService.findById(registro.getIdEvidencia()).get();
+        conOpcionInvalida.setTitulo("Cambio rechazado por SQL");
+        conOpcionInvalida.setIdOpcion(OPCION_DE_OTRO_TIPO);
+
+        assertThrows(SQLException.class, () -> evidenciaService.updateTracking(
+                conOpcionInvalida,
+                List.of(archivoNuevo),
+                List.of(documentoAnterior)));
+
+        Evidencia trasFallo = evidenciaService.findById(registro.getIdEvidencia()).get();
+        assertEquals(estadoInicial.getTitulo(), trasFallo.getTitulo());
+        assertEquals(estadoInicial.getFechaModificacion(), trasFallo.getFechaModificacion());
+        assertEquals(1, trasFallo.getDocumentos().size());
+        assertTrue(Files.exists(archivoAnterior));
+        try (var archivosEnDisco = Files.list(carpetaCategoria)) {
+            assertEquals(1, archivosEnDisco.count());
+        }
+
+        // Reintentar con la opción válida deja exactamente el archivo nuevo sin duplicados
+        conOpcionInvalida.setIdOpcion(OPCION_COORDINADOR);
+        evidenciaService.updateTracking(conOpcionInvalida, List.of(archivoNuevo), List.of(documentoAnterior));
+
+        Evidencia trasReintento = evidenciaService.findById(registro.getIdEvidencia()).get();
+        assertEquals("Cambio rechazado por SQL", trasReintento.getTitulo());
+        assertEquals(1, trasReintento.getDocumentos().size());
+        assertEquals("nuevo.pdf", trasReintento.getDocumentos().get(0).getNombreOriginal());
+        assertFalse(Files.exists(archivoAnterior));
+        try (var archivosEnDisco = Files.list(carpetaCategoria)) {
+            assertEquals(1, archivosEnDisco.count());
+        }
+    }
+
+    @Test
     void testSeguimientoDeRegistroBorradoDaMensaje() throws Exception {
         Evidencia registro = registroEnSeguimiento();
         planService.deleteRecord(registro.getIdEvidencia());
@@ -265,6 +380,111 @@ class BackendServicesTest {
     }
 
     @Test
+    void testAlertasIndividualesIncluyenEvidenciaYEstadoDelPlan() throws Exception {
+        PlanAcademico planBorrador = planService.createPlan("Borrador", 2026, "2026-2");
+        Evidencia evidenciaBorrador = planService.addRecord(nuevoRegistro(planBorrador));
+
+        Evidencia evidenciaEntregadaSinArchivo = registroEnSeguimiento();
+        evidenciaEntregadaSinArchivo.setIdEstatus(ESTATUS_ENTREGADO);
+        evidenciaService.updateTracking(evidenciaEntregadaSinArchivo, null, null);
+
+        Evidencia evidenciaSoloDocx = registroEnSeguimiento();
+        evidenciaSoloDocx.setIdEstatus(ESTATUS_ENTREGADO);
+        Path archivoDocx = tempDir.resolve("constancia.docx");
+        Files.writeString(archivoDocx, "documento word");
+        evidenciaService.updateTracking(evidenciaSoloDocx, List.of(archivoDocx.toFile()), null);
+
+        Evidencia evidenciaCompleta = registroEnSeguimiento();
+        evidenciaCompleta.setIdEstatus(ESTATUS_ENTREGADO);
+        evidenciaService.updateTracking(evidenciaCompleta, List.of(crearPdf("completa.pdf")), null);
+
+        List<AlertaItem> items = alertaService.getAlertItems("2026-2");
+
+        assertTrue(items.stream().anyMatch(item ->
+                item.idEvidencia() == evidenciaBorrador.getIdEvidencia()
+                        && item.idPlanAcademico() == planBorrador.getIdPlanAcademico()
+                        && !item.planActivo()
+                        && item.regla() == AlertaItem.Regla.SIN_DOCUMENTOS
+                        && item.clave().equals(evidenciaBorrador.getIdEvidencia() + ":SIN_DOCUMENTOS")
+                        && item.mensaje().contains("Sin documento")));
+        assertTrue(items.stream().anyMatch(item ->
+                item.idEvidencia() == evidenciaBorrador.getIdEvidencia()
+                        && item.regla() == AlertaItem.Regla.PENDIENTE_EN_PROCESO
+                        && item.mensaje().contains("Pendiente")));
+        assertTrue(items.stream().anyMatch(item ->
+                item.idEvidencia() == evidenciaEntregadaSinArchivo.getIdEvidencia()
+                        && item.planActivo()
+                        && item.regla() == AlertaItem.Regla.ENTREGADO_SIN_DOC
+                        && item.clave().equals(evidenciaEntregadaSinArchivo.getIdEvidencia() + ":ENTREGADO_SIN_DOC")
+                        && item.mensaje().contains("Entregado")));
+        assertTrue(items.stream().anyMatch(item ->
+                item.idEvidencia() == evidenciaSoloDocx.getIdEvidencia()
+                        && item.planActivo()
+                        && item.regla() == AlertaItem.Regla.FORMATO_NO_PEDPD
+                        && item.mensaje().contains(".pdf o .jpg")));
+        assertTrue(items.stream().noneMatch(item ->
+                item.idEvidencia() == evidenciaCompleta.getIdEvidencia()));
+
+        // checkAlerts() y refreshAlertItems() derivan de getAlertItems() y sincronizan la tabla Alertas
+        List<String> resumenAlertas = alertaService.checkAlerts("2026-2");
+        assertTrue(resumenAlertas.stream().anyMatch(msg -> msg.contains("1 registro(s) sin documento")));
+        assertTrue(resumenAlertas.stream().anyMatch(msg -> msg.contains("1 evidencia(s) sin archivo prioritario")));
+        assertTrue(resumenAlertas.stream().anyMatch(msg -> msg.contains("1 evidencia(s) con estatus \"Entregado\" sin documentos")));
+        assertTrue(resumenAlertas.stream().anyMatch(msg -> msg.contains("1 evidencia(s) del periodo actual (2026-2)")));
+
+        new AlertaDAO().replaceAll(List.of());
+        List<AlertaItem> refreshedItems = alertaService.refreshAlertItems("2026-2");
+        assertEquals(items.size(), refreshedItems.size());
+        assertEquals(resumenAlertas.size(), alertaService.getStoredAlerts().size());
+    }
+
+    @Test
+    void testSeguimientoValidaFormatoDeFechas() throws Exception {
+        Evidencia registro = registroEnSeguimiento();
+
+        registro.setFechaInicio("2026-11-31");
+        registro.setFechaFinalizacion(null);
+        assertThrows(IllegalArgumentException.class, () -> evidenciaService.updateTracking(registro, null, null));
+
+        registro.setFechaInicio("2026-09-01");
+        registro.setFechaFinalizacion("15/09/2026");
+        assertThrows(IllegalArgumentException.class, () -> evidenciaService.updateTracking(registro, null, null));
+
+        registro.setFechaInicio("2026-09-10");
+        registro.setFechaFinalizacion("2026-09-01");
+        assertThrows(IllegalArgumentException.class, () -> evidenciaService.updateTracking(registro, null, null));
+
+        registro.setFechaInicio(" 2026-09-01 ");
+        registro.setFechaFinalizacion(" 2026-09-10 ");
+        assertDoesNotThrow(() -> evidenciaService.updateTracking(registro, null, null));
+        Evidencia guardada = evidenciaService.findById(registro.getIdEvidencia()).orElseThrow();
+        assertEquals("2026-09-01", guardada.getFechaInicio());
+        assertEquals("2026-09-10", guardada.getFechaFinalizacion());
+    }
+
+    @Test
+    void testMarcarAlertaComoLeidaOcultaEnSesionSinBorrarResumen() throws Exception {
+        PlanAcademico plan = planService.createPlan("Plan alertas leidas", 2026, "2026-2");
+        planService.addRecord(nuevoRegistro(plan));
+
+        List<AlertaItem> todas = alertaService.refreshAlertItems("2026-2");
+        assertEquals(2, todas.size());
+
+        String clavePrimera = todas.get(0).clave();
+        alertaService.markAlertAsRead(clavePrimera);
+
+        List<AlertaItem> noLeidas = alertaService.refreshAlertItems("2026-2");
+        assertEquals(1, noLeidas.size());
+        assertNotEquals(clavePrimera, noLeidas.get(0).clave());
+        assertEquals(2, alertaService.getAlertItems("2026-2").size());
+        assertEquals(2, alertaService.getStoredAlerts().size());
+
+        // Una nueva instancia simula un reinicio de la app: las pendientes vuelven a mostrarse
+        AlertaService nuevaSesion = new AlertaService(new EvidenciaDAO(), new AlertaDAO());
+        assertEquals(2, nuevaSesion.refreshAlertItems("2026-2").size());
+    }
+
+    @Test
     void testAlertasAnterioresSeConservanSiFallaElReemplazo() throws Exception {
         AlertaDAO alertaDAO = new AlertaDAO();
         alertaDAO.replaceAll(List.of("Alerta 1", "Alerta 2"));
@@ -289,6 +509,7 @@ class BackendServicesTest {
     void testRestablecerTodoBorraDatosYArchivos() throws Exception {
         Evidencia registro = registroEnSeguimiento();
         evidenciaService.updateTracking(registro, List.of(crearPdf("oficio.pdf")), null);
+        DatabaseConnection.createBackup();
         assertTrue(Files.exists(tempDir.resolve("archivos_adjuntos")));
 
         ajustesService.deleteAll(); // RF-23
@@ -296,6 +517,7 @@ class BackendServicesTest {
         assertTrue(planService.listPlans().isEmpty()); // no se crea ningún plan por defecto
         assertTrue(evidenciaService.findForTracking().isEmpty());
         assertFalse(Files.exists(tempDir.resolve("archivos_adjuntos")));
+        assertTrue(DatabaseConnection.listBackups().isEmpty());
         assertEquals(5, catalogoService.getCategories().size());
     }
 
@@ -342,6 +564,24 @@ class BackendServicesTest {
         assertFalse(Files.exists(archivoShm));
         assertEquals(DatabaseConnection.HealthStatus.OK, DatabaseConnection.checkHealth().status());
         assertEquals(1, evidenciaService.findForTracking().size());
+        try (var archivosEnTemp = Files.list(tempDir)) {
+            assertTrue(archivosEnTemp.anyMatch(path ->
+                    path.getFileName().toString().startsWith("test_asistente-corrupt-")
+                            && path.getFileName().toString().endsWith(".db")));
+        }
+    }
+
+    @Test
+    void testBaseSqliteSinTablasYSinRespaldosSeInicializaLimpia() throws Exception {
+        Path rutaBd = Path.of(DatabaseConnection.getDbFilePath());
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + rutaBd);
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("PRAGMA journal_mode=WAL");
+        }
+        assertTrue(Files.size(rutaBd) > 0);
+
+        assertEquals(DatabaseConnection.HealthStatus.OK, DatabaseConnection.checkHealth().status());
+        assertEquals(5, catalogoService.getCategories().size());
     }
 
     @Test
@@ -382,21 +622,29 @@ class BackendServicesTest {
         agregarEvidencia("2026-1", true, ESTATUS_ENTREGADO, null);
         agregarEvidencia("2025-2", true, 1, null);
 
-        assertTrue(alertaService.getStartupReminders(LocalDate.of(2026, 7, 15)).isEmpty());
-        assertEquals(List.of("Hay 2 evidencia(s) pendiente(s) del periodo anterior (2026-1)."),
-                alertaService.getStartupReminders(LocalDate.of(2026, 8, 1)));
+        assertTrue(alertaService.getStartupReminderItems(LocalDate.of(2026, 7, 15)).isEmpty());
+
+        List<RecordatorioItem> items = alertaService.getStartupReminderItems(LocalDate.of(2026, 8, 1));
+        assertEquals(1, items.size());
+        assertEquals("Inicio de periodo", items.get(0).etiqueta());
+        assertEquals(2, items.get(0).evidencias().size());
+        assertTrue(items.get(0).detalle().contains("2 evidencia(s) pendiente(s) del periodo 2026-1"));
     }
 
     @Test
     void testRecordatorioDeMitadDePeriodo() throws Exception {
-        assertEquals(List.of("A mitad del periodo, sube las evidencias de tus actividades recientes."),
-                alertaService.getStartupReminders(LocalDate.of(2026, 10, 1)));
+        List<RecordatorioItem> items = alertaService.getStartupReminderItems(LocalDate.of(2026, 10, 1));
+        assertEquals(1, items.size());
+        assertEquals("Mitad de periodo", items.get(0).etiqueta());
+        assertTrue(items.get(0).detalle().contains("A mitad del periodo 2026-2"));
     }
 
     @Test
     void testRecordatorioDeCierreDePeriodo() throws Exception {
-        assertEquals(List.of("Entrega las evidencias de las actividades que finalizan en este periodo."),
-                alertaService.getStartupReminders(LocalDate.of(2026, 11, 25)));
+        List<RecordatorioItem> items = alertaService.getStartupReminderItems(LocalDate.of(2026, 11, 25));
+        assertEquals(1, items.size());
+        assertEquals("Cierre de periodo", items.get(0).etiqueta());
+        assertTrue(items.get(0).detalle().contains("31/12/2026"));
     }
 
     @Test
@@ -409,9 +657,28 @@ class BackendServicesTest {
         AlertaDAO alertaDAO = new AlertaDAO();
         alertaDAO.replaceAll(List.of("Alerta guardada"));
 
-        assertEquals(List.of("Hay 2 evidencia(s) pendiente(s) con fecha límite hoy o mañana."),
-                alertaService.getStartupReminders(LocalDate.of(2026, 4, 15)));
+        List<RecordatorioItem> items = alertaService.getStartupReminderItems(LocalDate.of(2026, 4, 15));
+        assertEquals(1, items.size());
+        assertEquals("Vence pronto", items.get(0).etiqueta());
+        assertTrue(items.get(0).urgente());
+        assertEquals(2, items.get(0).evidencias().size());
         assertEquals("Alerta guardada", alertaDAO.findAll().getFirst().getContenidoAlerta());
+    }
+
+    @Test
+    void testRecordatoriosEstructuradosIncluyenEvidenciasClickeables() throws Exception {
+        agregarEvidencia("2026-2", true, 1, "2026-11-26");
+        agregarEvidencia("2026-2", true, ESTATUS_ENTREGADO, "2026-11-26");
+
+        List<RecordatorioItem> items = alertaService.getStartupReminderItems(LocalDate.of(2026, 11, 26));
+
+        assertEquals(2, items.size());
+        assertEquals("Vence pronto", items.get(0).etiqueta());
+        assertTrue(items.get(0).urgente());
+        assertEquals(1, items.get(0).evidencias().size());
+        assertEquals("Cierre de periodo", items.get(1).etiqueta());
+        assertEquals(1, items.get(1).evidencias().size());
+        assertTrue(items.get(1).detalle().contains("31/12/2026"));
     }
 
     @Test
@@ -420,13 +687,174 @@ class BackendServicesTest {
         agregarEvidencia("2026-2", true, 1, null);
         agregarEvidencia("2026-2", true, 1, " ");
 
-        assertTrue(alertaService.getStartupReminders(LocalDate.of(2026, 8, 1)).isEmpty());
-        assertTrue(alertaService.getStartupReminders(LocalDate.of(2026, 7, 15)).isEmpty());
+        assertTrue(alertaService.getStartupReminderItems(LocalDate.of(2026, 8, 1)).isEmpty());
+        assertTrue(alertaService.getStartupReminderItems(LocalDate.of(2026, 7, 15)).isEmpty());
+    }
+
+    @Test
+    void testBaseDeCeroBytesConRespaldoOfreceRecuperarSinBorrarRespaldos() throws Exception {
+        registroEnSeguimiento();
+        DatabaseConnection.createBackup();
+        Path archivoBase = vaciarArchivoDeBase();
+
+        DatabaseConnection.HealthResult resultadoSalud = DatabaseConnection.checkHealth();
+
+        assertEquals(DatabaseConnection.HealthStatus.CORRUPT, resultadoSalud.status());
+        assertEquals(0, Files.size(archivoBase));
+        assertEquals(1, DatabaseConnection.listBackups().size());
+
+        assertTrue(DatabaseConnection.restoreLatestBackup());
+        assertEquals(DatabaseConnection.HealthStatus.OK, DatabaseConnection.checkHealth().status());
+        assertEquals(1, evidenciaService.findForTracking().size());
+    }
+
+    @Test
+    void testBaseDeCeroBytesSinRespaldoSeCreaDeNuevo() throws Exception {
+        vaciarArchivoDeBase();
+
+        assertEquals(DatabaseConnection.HealthStatus.OK, DatabaseConnection.checkHealth().status());
+        assertEquals(5, catalogoService.getCategories().size());
+    }
+
+    @Test
+    void testRestaurarOmiteRespaldosIncompletosOConLlavesRotas() throws Exception {
+        registroEnSeguimiento();
+        Path respaldoValido = DatabaseConnection.createBackup();
+
+        Path respaldoSinAlertas = respaldoValido.resolveSibling("base_datos-99991231_235959_998.bak");
+        Files.copy(respaldoValido, respaldoSinAlertas);
+        ejecutarEnArchivo(respaldoSinAlertas, "DROP TABLE Alertas");
+
+        Path respaldoConLlavesRotas = respaldoValido.resolveSibling("base_datos-99991231_235959_999.bak");
+        Files.copy(respaldoValido, respaldoConLlavesRotas);
+        ejecutarEnArchivo(respaldoConLlavesRotas, "UPDATE Evidencia SET IdPlanAcademico = 9999");
+
+        registroEnSeguimiento();
+        assertEquals(2, evidenciaService.findForTracking().size());
+        assertEquals(respaldoConLlavesRotas, DatabaseConnection.listBackups().getFirst());
+
+        assertTrue(DatabaseConnection.restoreLatestBackup());
+
+        assertEquals(DatabaseConnection.HealthStatus.OK, DatabaseConnection.checkHealth().status());
+        assertEquals(1, evidenciaService.findForTracking().size());
+        assertEquals(1, planService.listPlans().size());
+    }
+
+    @Test
+    void testBaseSinTablaRequeridaSeClasificaComoDanada() throws Exception {
+        assertEquals(DatabaseConnection.HealthStatus.OK, DatabaseConnection.checkHealth().status());
+        ejecutarEnArchivo(Path.of(DatabaseConnection.getDbFilePath()), "DROP TABLE Alertas");
+
+        assertEquals(DatabaseConnection.HealthStatus.CORRUPT, DatabaseConnection.checkHealth().status());
+    }
+
+    @Test
+    void testBaseConLlavesRotasSeClasificaComoDanada() throws Exception {
+        registroEnSeguimiento();
+        ejecutarEnArchivo(Path.of(DatabaseConnection.getDbFilePath()), "UPDATE Evidencia SET IdPlanAcademico = 9999");
+
+        assertEquals(DatabaseConnection.HealthStatus.CORRUPT, DatabaseConnection.checkHealth().status());
+    }
+
+    @Test
+    void testRestablecerTodoConAdjuntoAbiertoLimpiaLaBaseYAvisa() throws Exception {
+        // Windows no deja borrar un archivo abierto; en otros sistemas el borrado sí se puede
+        Assumptions.assumeTrue(System.getProperty("os.name").toLowerCase().contains("win"));
+        Evidencia registro = registroEnSeguimiento();
+        evidenciaService.updateTracking(registro, List.of(crearPdf("abierto.pdf")), null);
+        Documento adjunto = evidenciaService.findById(registro.getIdEvidencia()).orElseThrow().getDocumentos().get(0);
+        DatabaseConnection.createBackup();
+
+        try (FileInputStream archivoAbierto = new FileInputStream(documentoService.resolveFile(adjunto).toFile())) {
+            assertThrows(IOException.class, () -> ajustesService.deleteAll());
+        }
+
+        assertTrue(planService.listPlans().isEmpty());
+        assertTrue(evidenciaService.findForTracking().isEmpty());
+        assertTrue(DatabaseConnection.listBackups().isEmpty());
+    }
+
+    @Test
+    void testCambiosGuardadosNoFallanSiNoSePuedenActualizarLasAlertas() throws Exception {
+        PlanAcademico plan = planService.createPlan("Plan sin alertas", 2026, "2026-2");
+        ejecutarEnArchivo(Path.of(DatabaseConnection.getDbFilePath()), "DROP TABLE Alertas");
+
+        Evidencia registro = planService.addRecord(nuevoRegistro(plan));
+        assertEquals(1, planService.getRecords(plan.getIdPlanAcademico()).size());
+
+        registro.setTitulo("Título editado");
+        assertDoesNotThrow(() -> planService.updateRecord(registro));
+        assertEquals("Título editado", evidenciaService.findById(registro.getIdEvidencia()).orElseThrow().getTitulo());
+
+        assertEquals(0, planService.deleteRecord(registro.getIdEvidencia()));
+        assertTrue(planService.getRecords(plan.getIdPlanAcademico()).isEmpty());
+
+        assertEquals(0, planService.deletePlan(plan.getIdPlanAcademico()));
+        assertTrue(planService.listPlans().isEmpty());
+    }
+
+    @Test
+    void testRecordatorioDeVencimientoUsaCierreDelPeriodoSinFechaFinal() throws Exception {
+        agregarEvidencia("2026-2", true, 1, null);
+        agregarEvidencia("2026-2", true, ESTATUS_ENTREGADO, null);
+        agregarEvidencia("2026-1", true, 1, " ");
+
+        List<RecordatorioItem> items = alertaService.getStartupReminderItems(LocalDate.of(2026, 12, 30));
+
+        assertEquals(1, items.size());
+        assertEquals("Vence pronto", items.get(0).etiqueta());
+        assertEquals(1, items.get(0).evidencias().size());
+        assertEquals("2026-2", items.get(0).evidencias().get(0).getPeriodo());
+    }
+
+    @Test
+    void testAdjuntoQueNoSePuedeBorrarSeReportaAlEliminarRegistroYPlan() throws Exception {
+        Evidencia registro = registroEnSeguimiento();
+        evidenciaService.updateTracking(registro, List.of(crearPdf("bloqueado.pdf")), null);
+        Path archivo = bloquearAdjunto(registro);
+
+        assertEquals(1, planService.deleteRecord(registro.getIdEvidencia()));
+        assertTrue(evidenciaService.findById(registro.getIdEvidencia()).isEmpty());
+        assertTrue(Files.exists(archivo));
+
+        Evidencia otroRegistro = registroEnSeguimiento();
+        evidenciaService.updateTracking(otroRegistro, List.of(crearPdf("bloqueado2.pdf")), null);
+        bloquearAdjunto(otroRegistro);
+
+        assertEquals(1, planService.deletePlan(otroRegistro.getIdPlanAcademico()));
+        assertTrue(planService.getRecords(otroRegistro.getIdPlanAcademico()).isEmpty());
+    }
+
+    // Cambia el adjunto por una carpeta con contenido para provocar fallo de borrado sin depender del SO
+    private Path bloquearAdjunto(Evidencia registro) throws Exception {
+        Documento adjunto = evidenciaService.findById(registro.getIdEvidencia()).orElseThrow().getDocumentos().get(0);
+        Path archivo = documentoService.resolveFile(adjunto);
+        Files.delete(archivo);
+        Files.createDirectories(archivo);
+        Files.writeString(archivo.resolve("contenido.txt"), "no se puede borrar");
+        return archivo;
+    }
+
+    private Path vaciarArchivoDeBase() throws Exception {
+        Path archivoBase = Path.of(DatabaseConnection.getDbFilePath());
+        DatabaseConnection.setDbFilePath(archivoBase.toString());
+        Files.deleteIfExists(Path.of(archivoBase + "-wal"));
+        Files.deleteIfExists(Path.of(archivoBase + "-shm"));
+        Files.write(archivoBase, new byte[0]);
+        return archivoBase;
+    }
+
+    private void ejecutarEnArchivo(Path archivoBase, String sql) throws SQLException {
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + archivoBase);
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("PRAGMA foreign_keys = OFF");
+            stmt.execute(sql);
+        }
     }
 
     private void agregarEvidencia(String periodo, boolean activo, int estatus, String fechaFinalizacion)
             throws SQLException {
-        PlanAcademico plan = planService.createPlan("Plan " + periodo,
+        PlanAcademico plan = planService.createPlan(nextHelperPlanName("Plan " + periodo),
                 Periodo.yearOf(periodo), periodo);
         Evidencia evidencia = nuevoRegistro(plan);
         evidencia.setAnio(plan.getAnioPlan());
@@ -447,10 +875,15 @@ class BackendServicesTest {
     }
 
     private Evidencia registroEnSeguimiento() throws Exception {
-        PlanAcademico plan = planService.createPlan("Plan activo", 2026, "2026-2");
+        PlanAcademico plan = planService.createPlan(nextHelperPlanName("Plan activo"), 2026, "2026-2");
         Evidencia registro = planService.addRecord(nuevoRegistro(plan));
         planService.activatePlan(plan.getIdPlanAcademico());
         return registro;
+    }
+
+    private String nextHelperPlanName(String baseName) {
+        helperPlanCount++;
+        return baseName + " " + helperPlanCount;
     }
 
     private Evidencia nuevoRegistro(PlanAcademico plan) {

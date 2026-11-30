@@ -3,6 +3,8 @@ package mx.unison.assistant.service;
 import java.io.File;
 import java.io.IOException;
 import java.sql.SQLException;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -79,44 +81,76 @@ public class EvidenciaService {
         }
 
         evidencia.setAnio(Periodo.yearOf(evidencia.getPeriodo()));
-        evidenciaDAO.update(evidencia);
-
-        if (newFiles != null) {
-            // Se lee de nuevo por si cambió el tipo de actividad, porque la categoría decide la carpeta del archivo
-            Evidencia guardada = evidenciaDAO.findById(evidencia.getIdEvidencia()).get();
-            List<Documento> added = new ArrayList<>();
-            try {
-                for (File file : newFiles) {
-                    added.add(documentoService.attachDocument(
-                            file, guardada.getIdEvidencia(), guardada.getNombreCategoria()));
-                }
-            } catch (IOException | SQLException e) {
-                for (Documento doc : added) {
-                    documentoService.removeDocument(doc);
-                }
-                throw e;
-            }
+        List<Documento> stagedDocuments = stageNewFiles(evidencia, newFiles);
+        try {
+            evidenciaDAO.saveTrackingChanges(evidencia, stagedDocuments, removed);
+        } catch (SQLException | RuntimeException e) {
+            deleteFilesQuietly(stagedDocuments);
+            throw e;
         }
 
-        // Los anteriores se quitan hasta que los nuevos ya están guardados
-        if (removed != null) {
-            for (Documento doc : removed) {
-                documentoService.removeDocument(doc);
-            }
-        }
+        // Los archivos anteriores se borran en disco solo después de confirmar la transacción en BD
+        deleteFilesQuietly(removed);
+        refreshAlertsAfterCommit();
+    }
 
-        alertaService.checkAlerts();
+    private List<Documento> stageNewFiles(Evidencia evidencia, List<File> newFiles) throws IOException, SQLException {
+        if (newFiles == null || newFiles.isEmpty()) {
+            return List.of();
+        }
+        String categoryName = evidenciaDAO.findCategoryNameByType(evidencia.getIdTipoEvidencia())
+                .orElseThrow(() -> new IllegalArgumentException("El tipo de actividad seleccionado no existe."));
+        List<Documento> stagedDocuments = new ArrayList<>();
+        try {
+            for (File file : newFiles) {
+                stagedDocuments.add(documentoService.stageFile(file, evidencia.getIdEvidencia(), categoryName));
+            }
+        } catch (IOException e) {
+            deleteFilesQuietly(stagedDocuments);
+            throw e;
+        }
+        return stagedDocuments;
+    }
+
+    private void deleteFilesQuietly(List<Documento> documents) {
+        if (documents == null) {
+            return;
+        }
+        for (Documento doc : documents) {
+            documentoService.deleteFile(doc);
+        }
+    }
+
+    private void refreshAlertsAfterCommit() {
+        try {
+            alertaService.checkAlerts();
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
     }
 
     private void validateDates(Evidencia ev) {
-        String inicio = ev.getFechaInicio();
-        String fin = ev.getFechaFinalizacion();
-        if (inicio == null || fin == null || inicio.isBlank() || fin.isBlank()) {
-            return;
-        }
-        // Con el formato "2026-09-05", comparar el texto da el mismo orden que comparar las fechas
-        if (fin.compareTo(inicio) < 0) {
+        LocalDate startDate = parseIsoDate(ev.getFechaInicio(), "fecha de inicio");
+        LocalDate endDate = parseIsoDate(ev.getFechaFinalizacion(), "fecha de finalización");
+        if (startDate != null && endDate != null && endDate.isBefore(startDate)) {
             throw new IllegalArgumentException("La fecha de finalización no puede ser anterior a la fecha de inicio.");
+        }
+        ev.setFechaInicio(startDate != null ? startDate.toString() : null);
+        ev.setFechaFinalizacion(endDate != null ? endDate.toString() : null);
+    }
+
+    private LocalDate parseIsoDate(String rawDate, String fieldName) {
+        if (rawDate == null || rawDate.isBlank()) {
+            return null;
+        }
+        String trimmed = rawDate.trim();
+        if (trimmed.length() != 10) {
+            throw new IllegalArgumentException("La " + fieldName + " debe tener el formato AAAA-MM-DD.");
+        }
+        try {
+            return LocalDate.parse(trimmed);
+        } catch (DateTimeParseException e) {
+            throw new IllegalArgumentException("La " + fieldName + " no es válida. Usa el formato AAAA-MM-DD.");
         }
     }
 

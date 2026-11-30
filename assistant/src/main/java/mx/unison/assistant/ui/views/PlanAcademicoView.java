@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import javax.swing.*;
 
 import mx.unison.assistant.model.Categoria;
@@ -24,11 +25,17 @@ public class PlanAcademicoView extends JPanel {
 
     JComboBox<PlanAcademico> planCombo = new JComboBox<>();
     JLabel periodValue = new JLabel("-");
+    JLabel statusValue = new JLabel("-");
     JButton addRecordButton;
+    JButton activatePlanButton;
+    JButton saveDraftButton;
+    JButton deletePlanButton;
+    JPanel categoriesList = new JPanel();
     Map<Integer, CategorySection> sections = new LinkedHashMap<>();
     Map<Integer, Categoria> categoriesById = new LinkedHashMap<>();
     Map<Integer, List<Evidencia>> recordsByCategory = new LinkedHashMap<>();
     PlanAcademico currentPlan;
+    boolean populatingPlans = false;
     Runnable onDataChanged;
 
     public PlanAcademicoView(AppServices services) {
@@ -53,7 +60,18 @@ public class PlanAcademicoView extends JPanel {
     }
 
     public void reload() {
+        // Si Ajustes restauró el catálogo, las secciones deben coincidir con las categorías actuales
+        refreshCategorySections();
         loadPlans();
+    }
+
+    public void selectPlanById(int idPlanAcademico) {
+        for (int i = 0; i < planCombo.getItemCount(); i++) {
+            if (planCombo.getItemAt(i).getIdPlanAcademico() == idPlanAcademico) {
+                planCombo.setSelectedIndex(i);
+                return;
+            }
+        }
     }
 
     private JPanel createToolbar() {
@@ -65,14 +83,21 @@ public class PlanAcademicoView extends JPanel {
         ));
 
         planCombo.setPreferredSize(new Dimension(190, 34));
-        planCombo.addActionListener(e -> onSelectPlan());
+        planCombo.addActionListener(e -> {
+            if (!populatingPlans) {
+                onSelectPlan();
+            }
+        });
         periodValue.putClientProperty("FlatLaf.style", "font: semibold, size: 14");
+        statusValue.putClientProperty("FlatLaf.style", "font: semibold, size: 14");
 
         JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         left.setOpaque(false);
         left.add(Ui.field("Elige un plan", planCombo));
         left.add(Box.createHorizontalStrut(32));
         left.add(Ui.field("Periodo", periodValue));
+        left.add(Box.createHorizontalStrut(32));
+        left.add(Ui.field("Estado", statusValue));
 
         addRecordButton = Ui.primaryButton("Añadir Registro", () -> onAddRecord());
 
@@ -88,19 +113,12 @@ public class PlanAcademicoView extends JPanel {
 
     // Una sección (tabla) por cada categoría del catálogo (RF-02)
     private JScrollPane createCategoriesScroll() {
-        JPanel list = new JPanel();
-        list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
-        list.setBackground(Color.WHITE);
-        list.setBorder(BorderFactory.createEmptyBorder(16, 0, 16, 8));
+        categoriesList.setLayout(new BoxLayout(categoriesList, BoxLayout.Y_AXIS));
+        categoriesList.setBackground(Color.WHITE);
+        categoriesList.setBorder(BorderFactory.createEmptyBorder(16, 0, 16, 8));
 
         try {
-            List<Categoria> categories = services.catalogo.getCategories();
-            for (int i = 0; i < categories.size(); i++) {
-                Categoria cat = categories.get(i);
-                categoriesById.put(cat.getIdCategoria(), cat);
-                recordsByCategory.put(cat.getIdCategoria(), new ArrayList<>());
-                addSection(list, cat, Ui.categoryColor(i));
-            }
+            buildCategorySections(services.catalogo.getCategories());
         } catch (SQLException e) {
             e.printStackTrace();
             showDbError("No se pudieron cargar las categorías.");
@@ -109,12 +127,58 @@ public class PlanAcademicoView extends JPanel {
         // Se mete en NORTH para que las tablas no se estiren con espacio blanco vacío
         JPanel wrapper = new JPanel(new BorderLayout());
         wrapper.setBackground(Color.WHITE);
-        wrapper.add(list, BorderLayout.NORTH);
+        wrapper.add(categoriesList, BorderLayout.NORTH);
 
         JScrollPane scroll = new JScrollPane(wrapper);
         scroll.setBorder(null);
         scroll.getVerticalScrollBar().setUnitIncrement(16);
         return scroll;
+    }
+
+    private void buildCategorySections(List<Categoria> categories) {
+        categoriesList.removeAll();
+        sections.clear();
+        categoriesById.clear();
+        recordsByCategory.clear();
+        for (int i = 0; i < categories.size(); i++) {
+            Categoria cat = categories.get(i);
+            categoriesById.put(cat.getIdCategoria(), cat);
+            recordsByCategory.put(cat.getIdCategoria(), new ArrayList<>());
+            addSection(categoriesList, cat, Ui.categoryColor(i));
+        }
+        categoriesList.revalidate();
+        categoriesList.repaint();
+    }
+
+    private void refreshCategorySections() {
+        try {
+            List<Categoria> categories = services.catalogo.getCategories();
+            if (!sameCategories(categories)) {
+                buildCategorySections(categories);
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+            showDbError("No se pudieron cargar las categorías.");
+        }
+    }
+
+    // Compara ID, nombre y orden con las secciones que ya se muestran
+    private boolean sameCategories(List<Categoria> categories) {
+        if (categories.size() != categoriesById.size()) {
+            return false;
+        }
+        int index = 0;
+        for (Categoria shownCategory : categoriesById.values()) {
+            Categoria category = categories.get(index);
+            boolean sameId = category.getIdCategoria() == shownCategory.getIdCategoria();
+            boolean sameName = String.valueOf(category.getNombreCategoria())
+                .equals(String.valueOf(shownCategory.getNombreCategoria()));
+            if (!sameId || !sameName) {
+                return false;
+            }
+            index++;
+        }
+        return true;
     }
 
     private void addSection(JPanel parent, Categoria category, Color color) {
@@ -135,32 +199,40 @@ public class PlanAcademicoView extends JPanel {
         footer.setOpaque(false);
         footer.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, UIManager.getColor("Panel.borderColor")));
 
-        footer.add(Ui.primaryButton("Guardar / Dar de alta", () -> onActivatePlan()));
-        footer.add(Ui.successButton("Guardar borrador", () -> onSave()));
-        footer.add(Ui.dangerButton("Eliminar Plan", () -> onDeletePlan()));
+        activatePlanButton = Ui.primaryButton("Guardar / Dar de alta", () -> onActivatePlan());
+        saveDraftButton = Ui.successButton("Guardar borrador", () -> onSave());
+        deletePlanButton = Ui.dangerButton("Eliminar Plan", () -> onDeletePlan());
+
+        footer.add(activatePlanButton);
+        footer.add(saveDraftButton);
+        footer.add(deletePlanButton);
         return footer;
     }
 
     private void loadPlans() {
         PlanAcademico previousSelected = (PlanAcademico) planCombo.getSelectedItem();
-        planCombo.removeAllItems();
-
+        populatingPlans = true;
         try {
-            List<PlanAcademico> plans = services.planes.listPlans();
-            for (PlanAcademico plan : plans) {
-                planCombo.addItem(plan);
-            }
-            if (previousSelected != null) {
-                for (int i = 0; i < planCombo.getItemCount(); i++) {
-                    if (planCombo.getItemAt(i).getIdPlanAcademico() == previousSelected.getIdPlanAcademico()) {
-                        planCombo.setSelectedIndex(i);
-                        break;
+            planCombo.removeAllItems();
+            try {
+                List<PlanAcademico> plans = services.planes.listPlans();
+                for (PlanAcademico plan : plans) {
+                    planCombo.addItem(plan);
+                }
+                if (previousSelected != null) {
+                    for (int i = 0; i < planCombo.getItemCount(); i++) {
+                        if (planCombo.getItemAt(i).getIdPlanAcademico() == previousSelected.getIdPlanAcademico()) {
+                            planCombo.setSelectedIndex(i);
+                            break;
+                        }
                     }
                 }
+            } catch (SQLException e) {
+                e.printStackTrace();
+                showDbError("No se pudieron cargar los planes académicos.");
             }
-        } catch (SQLException e) {
-            e.printStackTrace();
-            showDbError("No se pudieron cargar los planes académicos.");
+        } finally {
+            populatingPlans = false;
         }
 
         onSelectPlan();
@@ -214,8 +286,14 @@ public class PlanAcademicoView extends JPanel {
 
             try {
                 PlanAcademico created = services.planes.createPlan(name, year, period);
-                planCombo.addItem(created);
-                planCombo.setSelectedItem(created);
+                populatingPlans = true;
+                try {
+                    planCombo.addItem(created);
+                    planCombo.setSelectedItem(created);
+                } finally {
+                    populatingPlans = false;
+                }
+                onSelectPlan();
                 if (onDataChanged != null) {
                     onDataChanged.run();
                 }
@@ -233,13 +311,32 @@ public class PlanAcademicoView extends JPanel {
         if (selected instanceof PlanAcademico) {
             currentPlan = (PlanAcademico) selected;
             periodValue.setText(currentPlan.getPeriodoPlan());
-            addRecordButton.setEnabled(true);
+            updatePlanStateUi();
             loadRecords(currentPlan.getIdPlanAcademico());
         } else {
             currentPlan = null;
             periodValue.setText("-");
-            addRecordButton.setEnabled(false);
+            updatePlanStateUi();
             clearAllTables();
+        }
+    }
+
+    private void updatePlanStateUi() {
+        boolean hasPlan = currentPlan != null;
+        addRecordButton.setEnabled(hasPlan);
+        activatePlanButton.setEnabled(hasPlan && !currentPlan.isActivo());
+        // Un plan activo ya no es borrador
+        saveDraftButton.setEnabled(hasPlan && !currentPlan.isActivo());
+        deletePlanButton.setEnabled(hasPlan);
+
+        if (hasPlan) {
+            boolean active = currentPlan.isActivo();
+            statusValue.setText(active ? "Activo" : "Borrador");
+            statusValue.setForeground(UIManager.getColor(
+                active ? "Status.delivered.foreground" : "Status.pending.foreground"));
+        } else {
+            statusValue.setText("-");
+            statusValue.setForeground(UIManager.getColor("Label.foreground"));
         }
     }
 
@@ -282,7 +379,11 @@ public class PlanAcademicoView extends JPanel {
             return;
         }
 
-        Evidencia selectedRecord = catRecords.get(row);
+        // Se lee de nuevo de la BD porque Seguimiento pudo cambiar el registro
+        Evidencia selectedRecord = loadFreshRecord(catRecords.get(row).getIdEvidencia());
+        if (selectedRecord == null) {
+            return;
+        }
         RegistroDialog dialog = new RegistroDialog(SwingUtilities.getWindowAncestor(this), services);
         dialog.fill(selectedRecord);
         dialog.setVisible(true);
@@ -307,6 +408,24 @@ public class PlanAcademicoView extends JPanel {
         }
     }
 
+    // Regresa null (y avisa) si el registro ya no existe o no se pudo leer
+    Evidencia loadFreshRecord(int idEvidencia) {
+        try {
+            Optional<Evidencia> savedRecord = services.evidencias.findById(idEvidencia);
+            if (savedRecord.isPresent()) {
+                return savedRecord.get();
+            }
+            Ui.info(this, "Aviso", "El registro ya no existe. Se actualizará la lista.");
+            if (currentPlan != null) {
+                loadRecords(currentPlan.getIdPlanAcademico());
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+            showDbError("No se pudo cargar el registro.");
+        }
+        return null;
+    }
+
     public void onDeleteRecord(int idCategoria) {
         CategorySection section = sections.get(idCategoria);
         List<Evidencia> catRecords = recordsByCategory.get(idCategoria);
@@ -319,13 +438,14 @@ public class PlanAcademicoView extends JPanel {
         Evidencia selectedRecord = catRecords.get(row);
         if (Ui.confirm(this, "¿Deseas eliminar el registro seleccionado?")) {
             try {
-                services.planes.deleteRecord(selectedRecord.getIdEvidencia());
+                int undeletedFileCount = services.planes.deleteRecord(selectedRecord.getIdEvidencia());
                 if (currentPlan != null) {
                     loadRecords(currentPlan.getIdPlanAcademico());
                 }
                 if (onDataChanged != null) {
                     onDataChanged.run();
                 }
+                warnUndeletedFiles(undeletedFileCount);
             } catch (SQLException e) {
                 e.printStackTrace();
                 showDbError("No se pudo eliminar el registro.");
@@ -346,9 +466,15 @@ public class PlanAcademicoView extends JPanel {
             Ui.info(this, "Aviso", "No hay ningún plan seleccionado.");
             return;
         }
+        if (currentPlan.isActivo()) {
+            Ui.info(this, "Plan académico", "Este plan ya está activo en Seguimiento.");
+            return;
+        }
         if (Ui.confirm(this, "¿Deseas dar de alta \"" + currentPlan.getNombrePlan() + "\" y pasar sus registros a Seguimiento?")) {
             try {
                 services.planes.activatePlan(currentPlan.getIdPlanAcademico());
+                currentPlan.setActivo(true);
+                updatePlanStateUi();
                 Ui.info(this, "Plan académico", "Plan dado de alta correctamente.");
                 if (onDataChanged != null) {
                     onDataChanged.run();
@@ -367,16 +493,29 @@ public class PlanAcademicoView extends JPanel {
         }
         if (Ui.confirm(this, "¿Deseas eliminar \"" + currentPlan.getNombrePlan() + "\" junto con todos sus registros?")) {
             try {
-                services.planes.deletePlan(currentPlan.getIdPlanAcademico());
+                int undeletedFileCount = services.planes.deletePlan(currentPlan.getIdPlanAcademico());
                 loadPlans();
                 if (onDataChanged != null) {
                     onDataChanged.run();
                 }
+                warnUndeletedFiles(undeletedFileCount);
             } catch (SQLException e) {
                 e.printStackTrace();
                 showDbError("No se pudo eliminar el plan.");
             }
         }
+    }
+
+    private void warnUndeletedFiles(int undeletedFileCount) {
+        if (undeletedFileCount > 0) {
+            Ui.info(this, "Archivos adjuntos", undeletedFileMessage(undeletedFileCount));
+        }
+    }
+
+    static String undeletedFileMessage(int undeletedFileCount) {
+        return "Se eliminó la información, pero " + undeletedFileCount + " archivo(s) adjunto(s) no se pudieron "
+            + "borrar del disco (pueden estar abiertos en otro programa o sin permisos). Ciérralos y bórralos de "
+            + "la carpeta de adjuntos si ya no los necesitas.";
     }
 
     private void showDbError(String message) {
