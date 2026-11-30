@@ -123,6 +123,10 @@ public class AjustesView extends JPanel {
                 if (onDataChanged != null) {
                     onDataChanged.run();
                 }
+            } catch (IllegalStateException e) {
+                // Hay adjuntos abiertos: no se borró nada
+                e.printStackTrace();
+                JOptionPane.showMessageDialog(this, e.getMessage(), "Aviso", JOptionPane.WARNING_MESSAGE);
             } catch (SQLException e) {
                 e.printStackTrace();
                 JOptionPane.showMessageDialog(

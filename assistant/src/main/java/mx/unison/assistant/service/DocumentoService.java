@@ -5,6 +5,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.MessageDigest;
@@ -26,6 +27,7 @@ import mx.unison.assistant.model.Documento;
 public class DocumentoService {
 
     public static final String ROOT_ATTACHMENTS_DIR = AppPaths.ATTACHMENTS_DIRECTORY;
+    private static final String ASIDE_FOLDER_SUFFIX = ".borrando";
 
     private static final Set<String> ALLOWED_EXTENSIONS = Set.of(
             ".pdf", ".jpg", ".jpeg", ".png", ".docx", ".xlsx"
@@ -80,8 +82,10 @@ public class DocumentoService {
         // Prefijo con timestamp + 8 caracteres aleatorios: dos archivos con el mismo nombre
         // adjuntados en el mismo milisegundo no chocan.
         // Sin REPLACE_EXISTING: si aun así el nombre existe, la copia falla en vez de pisar otro adjunto.
+        // En macOS un nombre puede traer "\"; la ruta guardada usa "/" y lo confundiría con una carpeta,
+        // así que la copia en disco lo cambia por "_" (el nombre original se guarda aparte)
         String storedFileName = System.currentTimeMillis() + "_"
-                + UUID.randomUUID().toString().substring(0, 8) + "_" + originalName;
+                + UUID.randomUUID().toString().substring(0, 8) + "_" + originalName.replace('\\', '_');
         Path targetPath = targetDir.resolve(storedFileName);
         Files.copy(sourceFile.toPath(), targetPath);
 
@@ -222,11 +226,38 @@ public class DocumentoService {
      *
      * @throws IOException si algún archivo no se pudo borrar.
      */
-    public void deleteAllFiles() throws IOException {
-        File folder = new File(baseAttachmentsPath);
-        if (folder.exists()) {
-            deleteFolder(folder);
+    // Restablecer todo (RF-23), paso 1: aparta la carpeta de adjuntos renombrándola.
+    // Si un adjunto está abierto en otro programa, Windows no deja renombrar y no se toca nada.
+    // Regresa la carpeta apartada, o null si no había adjuntos.
+    public Path moveAllFilesAside() throws IOException {
+        Path attachmentsDir = Paths.get(baseAttachmentsPath).toAbsolutePath().normalize();
+        if (!Files.exists(attachmentsDir, LinkOption.NOFOLLOW_LINKS)) {
+            return null;
         }
+        Path asideDir = attachmentsDir.resolveSibling(attachmentsDir.getFileName() + ASIDE_FOLDER_SUFFIX);
+        // Restos de un intento anterior que no se terminó de borrar
+        if (Files.exists(asideDir, LinkOption.NOFOLLOW_LINKS)) {
+            deleteFolder(asideDir.toFile());
+        }
+        Files.move(attachmentsDir, asideDir);
+        return asideDir;
+    }
+
+    // Si el restablecimiento falla, regresa la carpeta a su lugar
+    public void restoreFilesMovedAside(Path asideDir) throws IOException {
+        if (asideDir == null) {
+            return;
+        }
+        Path attachmentsDir = Paths.get(baseAttachmentsPath).toAbsolutePath().normalize();
+        Files.move(asideDir, attachmentsDir);
+    }
+
+    // Último paso: la base ya quedó limpia, se borra la carpeta apartada
+    public void deleteFilesMovedAside(Path asideDir) throws IOException {
+        if (asideDir == null) {
+            return;
+        }
+        deleteFolder(asideDir.toFile());
     }
 
     private void deleteFolder(File folder) throws IOException {

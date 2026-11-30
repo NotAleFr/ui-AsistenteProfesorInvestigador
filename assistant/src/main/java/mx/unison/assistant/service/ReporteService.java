@@ -18,7 +18,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import mx.unison.assistant.data.EvidenciaDAO;
-import mx.unison.assistant.model.ArchivosReporteAnual;
+import mx.unison.assistant.model.ArchivosConcentrado;
 import mx.unison.assistant.model.Documento;
 import mx.unison.assistant.model.Evidencia;
 
@@ -101,14 +101,27 @@ public class ReporteService {
     }
 
     // Exporta el concentrado anual (RF-18): el PDF elegido y, junto a él, el ZIP con los adjuntos.
-    // Los dos se escriben primero como temporales; si algo falla, los archivos que ya existían no cambian.
-    public ArchivosReporteAnual exportAnnualReport(int year, Path chosenPdfFile) throws SQLException, IOException {
+    public ArchivosConcentrado exportAnnualReport(int year, Path chosenPdfFile) throws SQLException, IOException {
         Path pdfFile = normalizePdfPath(chosenPdfFile).toAbsolutePath().normalize();
-        Path zipFile = zipPathFor(pdfFile);
         checkDestinationCanBeUsed(pdfFile);
-        checkDestinationCanBeUsed(zipFile);
-
+        checkDestinationCanBeUsed(zipPathFor(pdfFile));
         List<Evidencia> deliveredEvidences = getAnnualReport(year);
+        return exportConcentrado(PdfExporter.annualReportTexts(year), deliveredEvidences, pdfFile);
+    }
+
+    // Exporta el concentrado de un periodo (RF-16), igual que el anual pero solo con ese periodo.
+    public ArchivosConcentrado exportPeriodSummary(String period, Path chosenPdfFile) throws SQLException, IOException {
+        Path pdfFile = normalizePdfPath(chosenPdfFile).toAbsolutePath().normalize();
+        checkDestinationCanBeUsed(pdfFile);
+        checkDestinationCanBeUsed(zipPathFor(pdfFile));
+        List<Evidencia> deliveredEvidences = getPeriodSummary(period);
+        return exportConcentrado(PdfExporter.periodSummaryTexts(period.trim()), deliveredEvidences, pdfFile);
+    }
+
+    // Escribe el PDF y el ZIP primero como temporales; si algo falla, los archivos que ya existían no cambian.
+    private ArchivosConcentrado exportConcentrado(
+            PdfExporter.ReportTexts texts, List<Evidencia> deliveredEvidences, Path pdfFile) throws IOException {
+        Path zipFile = zipPathFor(pdfFile);
         Map<String, Path> zipEntries = collectAttachments(deliveredEvidences);
         // Antes de crear carpetas o temporales, para no dejar nada en disco si el texto no se puede dibujar
         pdfExporter.checkReportCanBeDrawn(deliveredEvidences);
@@ -119,7 +132,7 @@ public class ReporteService {
         Path tempZipFile = null;
         try {
             tempZipFile = createTempFileNextTo(zipFile);
-            pdfExporter.writeAnnualReport(year, deliveredEvidences, tempPdfFile);
+            pdfExporter.writeReport(texts, deliveredEvidences, tempPdfFile);
             zipExporter.writeZip(zipEntries, tempZipFile);
             publishBothFiles(tempPdfFile, pdfFile, tempZipFile, zipFile);
         } finally {
@@ -128,7 +141,7 @@ public class ReporteService {
                 Files.deleteIfExists(tempZipFile);
             }
         }
-        return new ArchivosReporteAnual(pdfFile, zipFile);
+        return new ArchivosConcentrado(pdfFile, zipFile);
     }
 
     // reporte.pdf -> reporte_adjuntos.zip en la misma carpeta

@@ -19,7 +19,7 @@ import mx.unison.assistant.data.DatabaseConnection;
 import mx.unison.assistant.data.DocumentoDAO;
 import mx.unison.assistant.data.EvidenciaDAO;
 import mx.unison.assistant.data.PlanAcademicoDAO;
-import mx.unison.assistant.model.ArchivosReporteAnual;
+import mx.unison.assistant.model.ArchivosConcentrado;
 import mx.unison.assistant.model.Documento;
 import mx.unison.assistant.model.Evidencia;
 import mx.unison.assistant.model.PlanAcademico;
@@ -237,7 +237,7 @@ class ReporteServiceTest {
                 activePlan, "Revisión de plan", null, "2026-2", null, null, List.of(photoFile));
 
         Path chosenFile = tempDir.resolve("salida").resolve("reporte_anual_2026");
-        ArchivosReporteAnual savedFiles = reporteService.exportAnnualReport(2026, chosenFile);
+        ArchivosConcentrado savedFiles = reporteService.exportAnnualReport(2026, chosenFile);
 
         assertEquals("reporte_anual_2026.pdf", savedFiles.getArchivoPdf().getFileName().toString());
         assertEquals("reporte_anual_2026_adjuntos.zip", savedFiles.getArchivoZip().getFileName().toString());
@@ -277,8 +277,32 @@ class ReporteServiceTest {
     }
 
     @Test
+    void exportPeriodSummaryWritesOnlyTheSelectedPeriodToPdfAndZip() throws Exception {
+        PlanAcademico firstSemesterPlan = createPlan(2026, "2026-1", true);
+        PlanAcademico secondSemesterPlan = createPlan(2026, "2026-2", true);
+        createEvidence(firstSemesterPlan, "Del primer semestre", "2026-1", ESTATUS_ENTREGADO,
+                List.of(createSampleFile("primero.pdf")));
+        createEvidence(secondSemesterPlan, "Del segundo semestre", "2026-2", ESTATUS_ENTREGADO,
+                List.of(createSampleFile("segundo.pdf")));
+
+        ArchivosConcentrado savedFiles = reporteService.exportPeriodSummary("2026-1", tempDir.resolve("concentrado"));
+
+        assertEquals("concentrado.pdf", savedFiles.getArchivoPdf().getFileName().toString());
+        assertEquals("concentrado_adjuntos.zip", savedFiles.getArchivoZip().getFileName().toString());
+        String pdfText = readPdfText(savedFiles.getArchivoPdf());
+        assertTrue(pdfText.contains("periodo 2026-1"));
+        assertTrue(pdfText.contains("Del primer semestre"));
+        assertFalse(pdfText.contains("Del segundo semestre"));
+        try (ZipFile zipFile = new ZipFile(savedFiles.getArchivoZip().toFile())) {
+            List<String> entryNames = listEntryNames(zipFile);
+            assertEquals(1, entryNames.size());
+            assertTrue(entryNames.get(0).endsWith("/primero.pdf"));
+        }
+    }
+
+    @Test
     void exportAnnualReportWithNoDeliveredEvidencesWritesNoticeAndEmptyZip() throws Exception {
-        ArchivosReporteAnual savedFiles = reporteService.exportAnnualReport(2024, tempDir.resolve("vacio.PDF"));
+        ArchivosConcentrado savedFiles = reporteService.exportAnnualReport(2024, tempDir.resolve("vacio.PDF"));
 
         assertEquals("vacio.PDF", savedFiles.getArchivoPdf().getFileName().toString());
         assertEquals("vacio_adjuntos.zip", savedFiles.getArchivoZip().getFileName().toString());
@@ -330,7 +354,7 @@ class ReporteServiceTest {
         createDetailedEvidence(
                 activePlan, "Separadores", "Alfa Beta Gamma\u000BDelta", "2026-1", "", "", List.of());
 
-        ArchivosReporteAnual savedFiles = reporteService.exportAnnualReport(2026, tempDir.resolve("separadores.pdf"));
+        ArchivosConcentrado savedFiles = reporteService.exportAnnualReport(2026, tempDir.resolve("separadores.pdf"));
 
         String pdfText = readPdfText(savedFiles.getArchivoPdf());
         assertFalse(pdfText.contains("AlfaBeta"));
@@ -404,7 +428,7 @@ class ReporteServiceTest {
         }
 
         long startTime = System.nanoTime();
-        ArchivosReporteAnual savedFiles = reporteService.exportAnnualReport(2026, tempDir.resolve("grande.pdf"));
+        ArchivosConcentrado savedFiles = reporteService.exportAnnualReport(2026, tempDir.resolve("grande.pdf"));
         long elapsedMillis = (System.nanoTime() - startTime) / 1_000_000;
 
         // RNF-PERF-02: cada archivo en 10 segundos o menos

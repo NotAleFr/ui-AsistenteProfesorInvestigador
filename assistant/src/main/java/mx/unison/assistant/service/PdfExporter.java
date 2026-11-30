@@ -34,8 +34,8 @@ class PdfExporter {
     private static final String REGULAR_FONT_FILE = "Inter-Regular.otf";
     private static final String BOLD_FONT_FILE = "Inter-SemiBold.otf";
 
-    private static final String FORMAT_LABEL = "Concentrado anual de evidencias";
-    private static final String EMPTY_REPORT_MESSAGE = "No hay evidencias en estatus Entregado para este año.";
+    private static final String ANNUAL_FORMAT_LABEL = "Concentrado anual de evidencias";
+    private static final String PERIOD_FORMAT_LABEL = "Concentrado de evidencias del periodo";
     private static final String TOTAL_LABEL = "Puntaje de referencia";
     private static final int MAX_LISTED_TEXT_PROBLEMS = 5;
 
@@ -66,7 +66,23 @@ class PdfExporter {
         checkAllTextCanBeDrawn(rows, loadFont(REGULAR_FONT_FILE));
     }
 
-    void writeAnnualReport(int year, List<Evidencia> deliveredEvidences, Path outputFile) throws IOException {
+    // Textos del concentrado anual (RF-18)
+    static ReportTexts annualReportTexts(int year) {
+        return new ReportTexts(
+                "Concentrado anual de evidencias entregadas del año " + year,
+                ANNUAL_FORMAT_LABEL,
+                "No hay evidencias en estatus Entregado para este año.");
+    }
+
+    // Textos del concentrado de un periodo (RF-16), por ejemplo 2026-1
+    static ReportTexts periodSummaryTexts(String period) {
+        return new ReportTexts(
+                "Concentrado de evidencias entregadas del periodo " + period,
+                PERIOD_FORMAT_LABEL,
+                "No hay evidencias en estatus Entregado para este periodo.");
+    }
+
+    void writeReport(ReportTexts texts, List<Evidencia> deliveredEvidences, Path outputFile) throws IOException {
         List<Evidencia> rows = deliveredEvidences != null ? deliveredEvidences : List.of();
         BaseFont regularFont = loadFont(REGULAR_FONT_FILE);
         BaseFont boldFont = loadFont(BOLD_FONT_FILE);
@@ -74,12 +90,11 @@ class PdfExporter {
         // Se revisa antes de escribir: el PDF sale completo o no sale
         checkAllTextCanBeDrawn(rows, regularFont);
 
-        String subtitle = "Concentrado anual de evidencias entregadas del año " + year;
         ReportFonts fonts = new ReportFonts(regularFont, boldFont);
-        writeDocument(subtitle, rows, fonts, outputFile);
+        writeDocument(texts, rows, fonts, outputFile);
     }
 
-    private void writeDocument(String subtitle, List<Evidencia> rows, ReportFonts fonts, Path outputFile)
+    private void writeDocument(ReportTexts texts, List<Evidencia> rows, ReportFonts fonts, Path outputFile)
             throws IOException {
         Document document = new Document(PageSize.LETTER.rotate(), PAGE_MARGIN, PAGE_MARGIN, PAGE_MARGIN, PAGE_MARGIN);
         try (OutputStream outputStream = Files.newOutputStream(outputFile)) {
@@ -87,8 +102,8 @@ class PdfExporter {
             document.setFooter(createPageFooter(fonts));
             document.open();
 
-            writeDocumentHeader(document, subtitle, fonts);
-            document.add(createEvidenceTable(rows, fonts));
+            writeDocumentHeader(document, texts, fonts);
+            document.add(createEvidenceTable(rows, texts.emptyMessage, fonts));
 
             document.close();
         } catch (DocumentException e) {
@@ -103,11 +118,11 @@ class PdfExporter {
         return footer;
     }
 
-    private void writeDocumentHeader(Document document, String subtitle, ReportFonts fonts) {
+    private void writeDocumentHeader(Document document, ReportTexts texts, ReportFonts fonts) {
         document.add(new Paragraph(ReportHeader.INSTITUTION_LINE, fonts.institution));
         document.add(new Paragraph(ReportHeader.FACULTY_LINE, fonts.body));
 
-        Paragraph subtitleParagraph = new Paragraph(subtitle, fonts.subtitle);
+        Paragraph subtitleParagraph = new Paragraph(texts.subtitle, fonts.subtitle);
         subtitleParagraph.setSpacingBefore(8);
         subtitleParagraph.setSpacingAfter(6);
         document.add(subtitleParagraph);
@@ -117,7 +132,7 @@ class PdfExporter {
         metadataTable.setSpacingAfter(10);
         // Como en el diseño: Académico arriba y Categoría abajo, Formato a la derecha
         addMetadataPair(metadataTable, "Académico:", ReportHeader.ACADEMIC_NAME, fonts);
-        addMetadataPair(metadataTable, "Formato:", FORMAT_LABEL, fonts);
+        addMetadataPair(metadataTable, "Formato:", texts.formatLabel, fonts);
         addMetadataPair(metadataTable, "Categoría:", ReportHeader.ACADEMIC_CATEGORY, fonts);
         // Rellena la fila incompleta para que la tabla no la descarte
         metadataTable.completeRow();
@@ -129,7 +144,7 @@ class PdfExporter {
         table.addCell(createPlainCell(value, fonts.body));
     }
 
-    private PdfPTable createEvidenceTable(List<Evidencia> rows, ReportFonts fonts) {
+    private PdfPTable createEvidenceTable(List<Evidencia> rows, String emptyMessage, ReportFonts fonts) {
         PdfPTable table = new PdfPTable(COLUMN_WIDTHS);
         table.setWidthPercentage(100);
         // El encabezado de la tabla se repite en cada página
@@ -142,7 +157,7 @@ class PdfExporter {
         }
 
         if (rows.isEmpty()) {
-            PdfPCell emptyCell = createBorderedCell(EMPTY_REPORT_MESSAGE, fonts.body);
+            PdfPCell emptyCell = createBorderedCell(emptyMessage, fonts.body);
             emptyCell.setColspan(TABLE_COLUMNS.length);
             table.addCell(emptyCell);
             return table;
@@ -320,6 +335,19 @@ class PdfExporter {
             }
         }
         return cleaned.toString().trim();
+    }
+
+    // Los textos que cambian entre el concentrado anual y el de periodo
+    static final class ReportTexts {
+        final String subtitle;
+        final String formatLabel;
+        final String emptyMessage;
+
+        ReportTexts(String subtitle, String formatLabel, String emptyMessage) {
+            this.subtitle = subtitle;
+            this.formatLabel = formatLabel;
+            this.emptyMessage = emptyMessage;
+        }
     }
 
     private static final class ReportFonts {

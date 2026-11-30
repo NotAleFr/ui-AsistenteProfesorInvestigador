@@ -4,7 +4,6 @@ import java.awt.*;
 import java.io.File;
 import java.math.BigDecimal;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Year;
@@ -14,10 +13,10 @@ import javax.swing.*;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.DefaultTableModel;
 
-import mx.unison.assistant.model.ArchivosReporteAnual;
 import mx.unison.assistant.model.Evidencia;
 import mx.unison.assistant.service.AppServices;
 import mx.unison.assistant.service.ReporteService;
+import mx.unison.assistant.ui.common.ConcentradoExport;
 import mx.unison.assistant.ui.common.PageHeader;
 import mx.unison.assistant.ui.common.Ui;
 
@@ -344,78 +343,19 @@ public class ReportesView extends JPanel {
             }
         }
 
-        Path pdfPath = choosePdfDestination(year);
+        Path pdfPath = ConcentradoExport.askPdfDestination(
+            this, "Guardar reporte anual (PDF + ZIP de adjuntos)", "reporte_anual_" + year + ".pdf");
         if (pdfPath == null) {
             return;
         }
-        Path zipPath = ReporteService.zipPathFor(pdfPath);
-        if (!Ui.confirm(this, describeAnnualDestinations(pdfPath, zipPath))) {
-            return;
-        }
 
-        runAnnualExportInBackground(year, pdfPath);
-    }
-
-    private Path choosePdfDestination(int year) {
-        JFileChooser fileChooser = new JFileChooser();
-        fileChooser.setDialogTitle("Guardar reporte anual (PDF + ZIP de adjuntos)");
-        fileChooser.setFileFilter(new FileNameExtensionFilter("Documento PDF (*.pdf)", "pdf"));
-        fileChooser.setSelectedFile(new File("reporte_anual_" + year + ".pdf"));
-
-        int selection = fileChooser.showSaveDialog(this);
-        if (selection != JFileChooser.APPROVE_OPTION) {
-            return null;
-        }
-        return ReporteService.normalizePdfPath(fileChooser.getSelectedFile().toPath());
-    }
-
-    private static String describeAnnualDestinations(Path pdfPath, Path zipPath) {
-        return "Se guardarán dos archivos:\n"
-            + describeDestination(pdfPath) + "\n"
-            + describeDestination(zipPath) + "\n\n"
-            + "¿Deseas continuar?";
-    }
-
-    private static String describeDestination(Path path) {
-        // Un enlace roto también cuenta como archivo existente: se reemplazaría
-        if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
-            return "• " + path.toAbsolutePath() + " (ya existe, se reemplazará)";
-        }
-        return "• " + path.toAbsolutePath();
-    }
-
-    private void runAnnualExportInBackground(int year, Path pdfPath) {
         setExportRunning(true);
-
-        SwingWorker<ArchivosReporteAnual, Void> exportWorker = new SwingWorker<>() {
-            @Override
-            protected ArchivosReporteAnual doInBackground() throws Exception {
-                return services.reportes.exportAnnualReport(year, pdfPath);
-            }
-
-            @Override
-            protected void done() {
-                setExportRunning(false);
-                try {
-                    ArchivosReporteAnual savedFiles = get();
-                    Ui.info(
-                        ReportesView.this,
-                        "Reporte exportado",
-                        "Se guardó el reporte anual " + year + " en:\n"
-                            + savedFiles.getArchivoPdf() + "\n"
-                            + savedFiles.getArchivoZip()
-                    );
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    showError("La exportación del reporte anual fue interrumpida. Intenta de nuevo.");
-                } catch (ExecutionException e) {
-                    Throwable cause = e.getCause() != null ? e.getCause() : e;
-                    showError("No se pudo exportar el reporte anual:\n" + cause.getMessage()
-                        + "\n\nRevisa el problema e intenta de nuevo.");
-                }
-            }
-        };
-        exportWorker.execute();
+        ConcentradoExport.runInBackground(
+            this,
+            "el reporte anual " + year,
+            () -> services.reportes.exportAnnualReport(year, pdfPath),
+            () -> setExportRunning(false)
+        );
     }
 
     // Mientras corre una exportación no se puede iniciar otra
