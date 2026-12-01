@@ -113,8 +113,7 @@ public final class AccesoUsuarioDialog extends JDialog {
     }
 
     private JPanel loginCard() {
-        JPanel panel = card("Cuenta local", "Iniciar sesión",
-                "Ingresa tu contraseña para abrir tus planes y evidencias.");
+        JPanel panel = card(null, "Iniciar sesión", null);
         panel.add(loginUsernameLabel);
         panel.add(Box.createVerticalStrut(10));
         addField(panel, "Contraseña", loginPassword);
@@ -125,7 +124,7 @@ public final class AccesoUsuarioDialog extends JDialog {
     }
 
     private JPanel recoveryCard() {
-        JPanel panel = card("Cuenta local", "Restablecer contraseña", "Ingresa tu código de recuperación.");
+        JPanel panel = card(null, "Restablecer contraseña", null);
         addField(panel, "Usuario", recoveryUsername);
         addField(panel, "Código de recuperación", recoveryCode);
         addNewPasswordField(panel, "Nueva contraseña", newPassword);
@@ -137,7 +136,24 @@ public final class AccesoUsuarioDialog extends JDialog {
             clearFields(newPassword, newConfirmation);
             selectCard(LOGIN, loginButton, loginPassword);
         }));
+        panel.add(Box.createVerticalStrut(4));
+        JButton lostCodeButton = Ui.linkButton("Perdí mi código de recuperación", this::openFactoryReset);
+        lostCodeButton.setForeground(UIManager.getColor("Status.error.foreground"));
+        panel.add(lostCodeButton);
         return panel;
+    }
+
+    private void openFactoryReset() {
+        RestablecerAppDialog resetDialog = new RestablecerAppDialog(this, services);
+        if (resetDialog.showDialog()) {
+            fullName.setText("");
+            setupUsername.setText("");
+            loginUsernameLabel.setText("");
+            recoveryUsername.setText("");
+            recoveryCode.setText("");
+            clearFields(setupPassword, setupConfirmation, loginPassword, newPassword, newConfirmation);
+            selectCard(SETUP, createButton, fullName);
+        }
     }
 
     private void showRecovery() {
@@ -223,10 +239,12 @@ public final class AccesoUsuarioDialog extends JDialog {
     private static JPanel card(String caption, String title, String description) {
         JPanel panel = new JPanel();
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
-        JLabel captionLabel = new JLabel(caption);
-        captionLabel.setForeground(UIManager.getColor("Text.secondaryForeground"));
-        panel.add(captionLabel);
-        panel.add(Box.createVerticalStrut(8));
+        if (caption != null) {
+            JLabel captionLabel = new JLabel(caption);
+            captionLabel.setForeground(UIManager.getColor("Text.secondaryForeground"));
+            panel.add(captionLabel);
+            panel.add(Box.createVerticalStrut(8));
+        }
         JLabel titleLabel = new JLabel(title);
         titleLabel.putClientProperty("FlatLaf.style", "font: bold, size: 20");
         panel.add(titleLabel);

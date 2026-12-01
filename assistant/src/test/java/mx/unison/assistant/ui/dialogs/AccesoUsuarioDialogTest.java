@@ -111,6 +111,48 @@ class AccesoUsuarioDialogTest {
         });
     }
 
+    @Test
+    void factoryResetRequiresConfirmationWordAndClearsUserAndPlans() throws Exception {
+        services.auth.register("Ana Morales", "ana", "anterior".toCharArray(), "anterior".toCharArray());
+        services.planes.createPlan("Plan 2026-1", 2026, "2026-1");
+        assertTrue(services.auth.hasUser());
+        assertEquals(1, services.planes.listPlans().size());
+
+        onEdt(() -> {
+            RestablecerAppDialog resetDialog = new RestablecerAppDialog(null, services);
+            FutureTask<Void> confirmReset = new FutureTask<>(() -> {
+                try {
+                    JButton resetButton = visible(resetDialog.getContentPane(), JButton.class, "Restablecer");
+                    assertNotNull(resetButton);
+                    assertFalse(resetButton.isEnabled());
+
+                    JLabel confirmLabel = visible(resetDialog.getContentPane(), JLabel.class,
+                            "Escribe BORRAR para confirmar");
+                    assertNotNull(confirmLabel);
+                    JTextField confirmField = (JTextField) confirmLabel.getLabelFor();
+                    confirmField.setText("borrar");
+                    assertFalse(resetButton.isEnabled());
+
+                    confirmField.setText("BORRAR");
+                    assertTrue(resetButton.isEnabled());
+                    resetButton.doClick();
+                    return null;
+                } finally {
+                    if (resetDialog.isVisible()) {
+                        resetDialog.dispose();
+                    }
+                }
+            });
+            SwingUtilities.invokeLater(confirmReset);
+            assertTrue(resetDialog.showDialog());
+            confirmReset.get();
+        });
+
+        assertFalse(services.auth.hasUser());
+        assertTrue(services.planes.listPlans().isEmpty());
+        assertFalse(services.catalogo.getCategories().isEmpty());
+    }
+
     private static void confirmCode(AccesoUsuarioDialog dialog) {
         assertNotNull(visible(dialog.getContentPane(), JLabel.class, "Paso 2 de 2 | Solo se muestra una vez"));
         dialog.dispatchEvent(new WindowEvent(dialog, WindowEvent.WINDOW_CLOSING));

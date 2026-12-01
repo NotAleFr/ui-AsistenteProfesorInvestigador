@@ -28,6 +28,15 @@ public class AjustesService {
     // Primero aparta los adjuntos: si alguno está abierto, se detiene sin borrar nada (IllegalStateException).
     // Si falla la base o el borrado de respaldos, los adjuntos regresan a su lugar.
     public void deleteAll() throws SQLException, IOException {
+        deleteAllData(false);
+    }
+
+    // Borra también la cuenta local para volver a configurar la aplicación desde cero.
+    public void resetApplication() throws SQLException, IOException {
+        deleteAllData(true);
+    }
+
+    private void deleteAllData(boolean includeUser) throws SQLException, IOException {
         Path filesMovedAside;
         try {
             filesMovedAside = documentoService.moveAllFilesAside();
@@ -36,7 +45,11 @@ public class AjustesService {
         }
 
         try {
-            DatabaseConnection.resetFullDatabase();
+            if (includeUser) {
+                DatabaseConnection.resetFactoryDatabase();
+            } else {
+                DatabaseConnection.resetFullDatabase();
+            }
         } catch (SQLException e) {
             restoreFiles(filesMovedAside, e);
             throw e;

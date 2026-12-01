@@ -504,8 +504,24 @@ public class DatabaseConnection {
      * @throws SQLException si falla la limpieza; en ese caso la BD queda como estaba.
      */
     public static synchronized void resetFullDatabase() throws SQLException {
+        resetDatabase(false);
+    }
+
+    /**
+     * Elimina la cuenta local y todos los datos, y restaura el catálogo oficial.
+     *
+     * @throws SQLException si falla la limpieza; en ese caso la BD queda como estaba.
+     */
+    public static synchronized void resetFactoryDatabase() throws SQLException {
+        resetDatabase(true);
+    }
+
+    private static void resetDatabase(boolean includeUser) throws SQLException {
         try (Connection conn = getConnection()) {
             runWithoutForeignKeys(conn, () -> {
+                if (includeUser) {
+                    deleteAllRows(conn, "Usuario");
+                }
                 deleteAllRows(conn, "Alertas", "Documento", "Evidencia", "PlanAcademico",
                         "TipoAcreditacionPermitida", "Opcion", "TipoEvidencia", "Categoria", "Estatus", "Acreditacion");
                 executeSqlScript(conn, "/db/db_data.sql");
