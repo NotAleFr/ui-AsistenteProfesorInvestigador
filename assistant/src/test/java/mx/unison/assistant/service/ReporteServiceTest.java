@@ -11,15 +11,19 @@ import java.nio.file.Path;
 import java.time.Year;
 import java.util.ArrayList;
 import java.util.Enumeration;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import mx.unison.assistant.data.AlertaDAO;
+import mx.unison.assistant.data.CatalogoDAO;
 import mx.unison.assistant.data.DatabaseConnection;
 import mx.unison.assistant.data.DocumentoDAO;
 import mx.unison.assistant.data.EvidenciaDAO;
 import mx.unison.assistant.data.PlanAcademicoDAO;
 import mx.unison.assistant.model.ArchivosConcentrado;
+import mx.unison.assistant.model.ConcentradoOptions;
 import mx.unison.assistant.model.Documento;
 import mx.unison.assistant.model.Evidencia;
 import mx.unison.assistant.model.PlanAcademico;
@@ -44,6 +48,8 @@ class ReporteServiceTest {
     private static final int ESTATUS_EN_PROCESO = 2;
     private static final int ESTATUS_ENTREGADO = 3;
     private static final int ACREDITACION_ACEPTADO = 3;
+    // I.2.4.1: usa acreditación, incluido Publicado
+    private static final int TIPO_ARTICULO_INDEXADO = 36;
 
     @TempDir
     Path tempDir;
@@ -62,9 +68,10 @@ class ReporteServiceTest {
                 new DocumentoDAO(), tempDir.resolve("archivos_adjuntos").toString());
         EvidenciaDAO evidenciaDAO = new EvidenciaDAO();
         AlertaService alertaService = new AlertaService(evidenciaDAO, new AlertaDAO());
-        planService = new PlanService(new PlanAcademicoDAO(), evidenciaDAO, documentoService, alertaService);
-        evidenciaService = new EvidenciaService(evidenciaDAO, documentoService, alertaService);
-        reporteService = new ReporteService(evidenciaDAO, documentoService);
+        PlanAcademicoDAO planAcademicoDAO = new PlanAcademicoDAO();
+        planService = new PlanService(planAcademicoDAO, evidenciaDAO, new CatalogoDAO(), documentoService, alertaService);
+        evidenciaService = new EvidenciaService(evidenciaDAO, new CatalogoDAO(), documentoService, alertaService);
+        reporteService = new ReporteService(evidenciaDAO, planAcademicoDAO, documentoService);
     }
 
     @AfterEach
@@ -81,7 +88,11 @@ class ReporteServiceTest {
         createEvidence(activePlan2026, "Diseño curricular", "2026-1", ESTATUS_ENTREGADO, List.of());
         createEvidence(activePlan2026, "Actividad en proceso", "2026-1", ESTATUS_EN_PROCESO, List.of());
         createEvidence(activePlan2026, "Actividad pendiente", "2026-1", ESTATUS_PENDIENTE, List.of());
-        createEvidence(draftPlan2026, "Entregado en borrador", "2026-2", ESTATUS_ENTREGADO, List.of());
+        // Un borrador no tiene seguimiento propio: el registro entregado llega movido desde un plan activo
+        Evidencia movedToDraft = createEvidence(activePlan2026, "Entregado en borrador", "2026-2",
+                ESTATUS_ENTREGADO, List.of());
+        planService.moveRecords(List.of(movedToDraft.getIdEvidencia()), activePlan2026.getIdPlanAcademico(),
+                draftPlan2026.getIdPlanAcademico());
         createEvidence(activePlan2025, "Entregado otro año", "2025-2", ESTATUS_ENTREGADO, List.of());
 
         List<Evidencia> report2026 = reporteService.getAnnualReport(2026);
@@ -130,28 +141,63 @@ class ReporteServiceTest {
             assertEquals("Categoría", headerRow.getCell(0).getStringCellValue());
             assertEquals("Título", headerRow.getCell(1).getStringCellValue());
             assertEquals("Criterio", headerRow.getCell(3).getStringCellValue());
-            assertEquals("Puntaje", headerRow.getCell(5).getStringCellValue());
-            assertEquals("Documentos", headerRow.getCell(6).getStringCellValue());
+            assertEquals("Acreditación", headerRow.getCell(5).getStringCellValue());
+            assertEquals("Puntaje", headerRow.getCell(6).getStringCellValue());
+            assertEquals("Documentos", headerRow.getCell(7).getStringCellValue());
 
             Row firstRow = sheet.getRow(7);
             assertEquals("Evaluación académica año 2026", firstRow.getCell(1).getStringCellValue());
             assertEquals("2026-1", firstRow.getCell(4).getStringCellValue());
-            assertEquals(CellType.NUMERIC, firstRow.getCell(5).getCellType());
-            assertTrue(firstRow.getCell(5).getNumericCellValue() > 0);
-            String docsCell = firstRow.getCell(6).getStringCellValue();
+            assertEquals("N/A", firstRow.getCell(5).getStringCellValue());
+            assertEquals(CellType.NUMERIC, firstRow.getCell(6).getCellType());
+            assertTrue(firstRow.getCell(6).getNumericCellValue() > 0);
+            String docsCell = firstRow.getCell(7).getStringCellValue();
             assertTrue(docsCell.contains("2 archivos"));
             assertTrue(docsCell.contains("constancia_evaluación.pdf"));
             assertTrue(docsCell.contains("evidencia_ñ.jpg"));
 
             Row secondRow = sheet.getRow(8);
             assertEquals("Revisión de plan de estudios", secondRow.getCell(1).getStringCellValue());
-            assertEquals("Sin archivos", secondRow.getCell(6).getStringCellValue());
+            assertEquals("Sin archivos", secondRow.getCell(7).getStringCellValue());
 
             Row totalRow = sheet.getRow(9);
             assertEquals("Puntaje de referencia", totalRow.getCell(0).getStringCellValue());
-            Cell formulaCell = totalRow.getCell(5);
+            Cell formulaCell = totalRow.getCell(6);
             assertEquals(CellType.FORMULA, formulaCell.getCellType());
-            assertEquals("SUM(F8:F9)", formulaCell.getCellFormula());
+            assertEquals("SUM(G8:G9)", formulaCell.getCellFormula());
+        }
+    }
+
+    @Test
+    void reportsShowAccreditationOnlyForTypesThatUseIt() throws Exception {
+        PlanAcademico activePlan = createPlan(2026, "2026-1", true);
+        createEvidence(activePlan, "Sin acreditación", "2026-1", ESTATUS_ENTREGADO, List.of());
+        Evidencia article = new Evidencia();
+        article.setIdPlanAcademico(activePlan.getIdPlanAcademico());
+        article.setTitulo("Artículo indexado");
+        article.setPeriodo("2026-1");
+        article.setIdTipoEvidencia(TIPO_ARTICULO_INDEXADO);
+        Evidencia storedArticle = planService.addRecord(article);
+        storedArticle.setIdEstatus(ESTATUS_ENTREGADO);
+        storedArticle.setIdAcreditacion(ACREDITACION_ACEPTADO);
+        evidenciaService.updateTracking(storedArticle, null, null);
+
+        List<Evidencia> annualRows = reporteService.getAnnualReport(2026);
+        assertEquals(2, annualRows.size());
+        assertEquals("N/A", reporteService.accreditationLabel(annualRows.get(0)));
+        assertEquals("Aceptado", reporteService.accreditationLabel(annualRows.get(1)));
+
+        Path pdfFile = reporteService.exportAnnualReport(2026, tempDir.resolve("acreditacion")).getArchivoPrincipal();
+        String pdfText = readPdfText(pdfFile);
+        assertTrue(pdfText.contains("N/A"));
+        assertTrue(pdfText.contains("Aceptado"));
+
+        Path xlsxFile = reporteService.exportAnnualReportXlsx(2026, tempDir.resolve("acreditacion_xlsx"));
+        try (InputStream inputStream = Files.newInputStream(xlsxFile);
+             XSSFWorkbook workbook = new XSSFWorkbook(inputStream)) {
+            Sheet sheet = workbook.getSheetAt(0);
+            assertEquals("N/A", sheet.getRow(7).getCell(5).getStringCellValue());
+            assertEquals("Aceptado", sheet.getRow(8).getCell(5).getStringCellValue());
         }
     }
 
@@ -178,14 +224,300 @@ class ReporteServiceTest {
         createEvidence(activePlan, "Actividad semestre 2", "2026-2", ESTATUS_ENTREGADO, List.of());
 
         Path outputFile = tempDir.resolve("concentrado_2026-1.xlsx");
-        reporteService.exportPeriodSummaryXlsx("2026-1", outputFile);
+        ConcentradoOptions options = new ConcentradoOptions("2026-1", null, Set.of("Entregado"), false);
+        ArchivosConcentrado files = reporteService.exportPeriodSummaryXlsx(options, outputFile);
 
-        try (InputStream inputStream = Files.newInputStream(outputFile);
+        try (InputStream inputStream = Files.newInputStream(files.getArchivoPrincipal());
              XSSFWorkbook workbook = new XSSFWorkbook(inputStream)) {
             Sheet sheet = workbook.getSheetAt(0);
-            assertEquals("Concentrado 2026-1", sheet.getSheetName());
-            assertEquals("Actividad semestre 1", sheet.getRow(7).getCell(1).getStringCellValue());
+            assertEquals("Concentrado", sheet.getSheetName());
+            assertEquals("Entregado (1)", sheet.getRow(6).getCell(0).getStringCellValue());
+            assertEquals("Actividad semestre 1", sheet.getRow(8).getCell(1).getStringCellValue());
+            assertEquals("Puntaje de referencia", sheet.getRow(9).getCell(0).getStringCellValue());
+        }
+    }
+
+    @Test
+    void statusSummaryPdfWritesSeparateTablesOnlyForSelectedStatuses() throws Exception {
+        PlanAcademico plan = createPlan(2026, "2026-1", true);
+        createEvidence(plan, "Tarea terminada", "2026-1", ESTATUS_ENTREGADO, List.of());
+        createEvidence(plan, "Tarea en marcha", "2026-1", ESTATUS_EN_PROCESO, List.of());
+        createEvidence(plan, "Tarea por hacer", "2026-1", ESTATUS_PENDIENTE, List.of());
+        ConcentradoOptions options = new ConcentradoOptions("2026-1", null, Set.of("Pendiente", "Entregado"), false);
+
+        ArchivosConcentrado files = reporteService.exportPeriodSummary(options, tempDir.resolve("por_estatus"));
+
+        String pdfText = readPdfText(files.getArchivoPrincipal());
+        int deliveredHeading = pdfText.indexOf("Entregado (1)");
+        int pendingHeading = pdfText.indexOf("Pendiente (1)");
+        assertTrue(deliveredHeading >= 0 && pendingHeading > deliveredHeading, pdfText);
+        String deliveredTable = pdfText.substring(deliveredHeading, pendingHeading);
+        String pendingTable = pdfText.substring(pendingHeading);
+        assertTrue(deliveredTable.contains("Título") && deliveredTable.contains("Tarea terminada"), deliveredTable);
+        assertTrue(pendingTable.contains("Título") && pendingTable.contains("Tarea por hacer"), pendingTable);
+        assertFalse(pdfText.contains("En proceso ("));
+        assertFalse(pdfText.contains("Tarea en marcha"));
+        assertNull(files.getArchivoZip());
+        assertFalse(Files.exists(tempDir.resolve("por_estatus_adjuntos.zip")));
+    }
+
+    @Test
+    void emptyPlanSummaryUsesPlanNameAndWritesZeroTotal() throws Exception {
+        PlanAcademico plan = planService.createPlan("Plan: Tutorías", 2026, "2026-1");
+        planService.activatePlan(plan.getIdPlanAcademico());
+        ConcentradoOptions options = new ConcentradoOptions(null, plan.getIdPlanAcademico(), Set.of("Pendiente"), false);
+        String suggestedName = reporteService.suggestedSummaryFileName(plan.getNombrePlan(), false);
+        assertEquals("concentrado_Plan- Tutorías.pdf", suggestedName);
+
+        ArchivosConcentrado files = reporteService.exportPeriodSummary(options, tempDir.resolve(suggestedName));
+
+        String pdfText = readPdfText(files.getArchivoPrincipal());
+        assertTrue(pdfText.contains("Concentrado de evidencias · Plan: Tutorías"), pdfText);
+        assertTrue(pdfText.contains("Pendiente (0)"), pdfText);
+        assertTrue(pdfText.contains("No hay evidencias en este estatus."), pdfText);
+        assertTrue(pdfText.matches("(?s).*Puntaje de referencia\\s*0\\b.*"), pdfText);
+    }
+
+    @Test
+    void statusSummaryPdfRejectsUnsupportedCharactersBeforeCreatingDestination() throws Exception {
+        PlanAcademico plan = createPlan(2026, "2026-1", true);
+        createEvidence(plan, "Título con 漢", "2026-1", ESTATUS_PENDIENTE, List.of());
+        ConcentradoOptions options = new ConcentradoOptions("2026-1", null, Set.of("Pendiente"), false);
+        Path outputFolder = tempDir.resolve("concentrado_sin_glifos");
+
+        IOException error = assertThrows(IOException.class,
+                () -> reporteService.exportPeriodSummary(options, outputFolder.resolve("reporte.pdf")));
+
+        assertTrue(error.getMessage().contains("漢"));
+        assertFalse(Files.exists(outputFolder));
+    }
+
+    @Test
+    void statusSummaryZipSeparatesPlansWithTheSameCleanedFolderName() throws Exception {
+        PlanAcademico firstPlan = planService.createPlan("Plan: Tutorías", 2026, "2026-1");
+        PlanAcademico secondPlan = planService.createPlan("plan? Tutorías", 2026, "2026-1");
+        planService.activatePlan(firstPlan.getIdPlanAcademico());
+        planService.activatePlan(secondPlan.getIdPlanAcademico());
+        Evidencia firstEvidence = createEvidence(firstPlan, "Primera actividad", "2026-1", ESTATUS_ENTREGADO,
+                List.of(createSampleFile("primero.pdf")));
+        Evidencia secondEvidence = createEvidence(secondPlan, "Segunda actividad", "2026-1", ESTATUS_ENTREGADO,
+                List.of(createSampleFile("segundo.pdf")));
+        Evidencia thirdEvidence = createEvidence(firstPlan, "Tercera actividad", "2026-1", ESTATUS_ENTREGADO,
+                List.of(createSampleFile("tercero.pdf")));
+        ConcentradoOptions options = new ConcentradoOptions("2026-1", null, Set.of("Entregado"), true);
+
+        ArchivosConcentrado files = reporteService.exportPeriodSummaryXlsx(options, tempDir.resolve("planes"));
+
+        try (ZipFile zipFile = new ZipFile(files.getArchivoZip().toFile())) {
+            assertEquals(List.of(
+                    "Plan- Tutorías/Entregado/" + firstEvidence.getIdEvidencia() + " - Primera actividad/primero.pdf",
+                    "plan- Tutorías (2)/Entregado/" + secondEvidence.getIdEvidencia() + " - Segunda actividad/segundo.pdf",
+                    "Plan- Tutorías/Entregado/" + thirdEvidence.getIdEvidencia() + " - Tercera actividad/tercero.pdf"),
+                    listEntryNames(zipFile));
+        }
+    }
+
+    @Test
+    void statusSummaryXlsxWritesIndependentHeadersAndTotalsIncludingEmptySelectedStatuses() throws Exception {
+        PlanAcademico plan = createPlan(2026, "2026-1", true);
+        createEvidence(plan, "Actividad entregada", "2026-1", ESTATUS_ENTREGADO, List.of());
+        createEvidence(plan, "Actividad abierta", "2026-1", ESTATUS_EN_PROCESO, List.of());
+        ConcentradoOptions options = new ConcentradoOptions("2026-1", null, Set.of("En proceso", "Pendiente"), false);
+
+        ArchivosConcentrado files = reporteService.exportPeriodSummaryXlsx(options, tempDir.resolve("por_estatus"));
+
+        try (InputStream input = Files.newInputStream(files.getArchivoPrincipal());
+             XSSFWorkbook workbook = new XSSFWorkbook(input)) {
+            Sheet sheet = workbook.getSheetAt(0);
+            assertEquals("En proceso (1)", sheet.getRow(6).getCell(0).getStringCellValue());
+            assertEquals("Título", sheet.getRow(7).getCell(1).getStringCellValue());
+            assertEquals("Actividad abierta", sheet.getRow(8).getCell(1).getStringCellValue());
+            assertEquals("Puntaje de referencia", sheet.getRow(9).getCell(0).getStringCellValue());
+            assertEquals("SUM(G9:G9)", sheet.getRow(9).getCell(6).getCellFormula());
+            assertNull(sheet.getRow(10));
+            assertEquals("Pendiente (0)", sheet.getRow(11).getCell(0).getStringCellValue());
+            assertEquals("Título", sheet.getRow(12).getCell(1).getStringCellValue());
+            assertEquals("No hay evidencias en este estatus.", sheet.getRow(13).getCell(0).getStringCellValue());
+            assertEquals("Puntaje de referencia", sheet.getRow(14).getCell(0).getStringCellValue());
+            assertEquals(0, sheet.getRow(14).getCell(6).getNumericCellValue());
+            assertEquals(14, sheet.getLastRowNum());
+        }
+        assertNull(files.getArchivoZip());
+        assertFalse(Files.exists(tempDir.resolve("por_estatus_adjuntos.zip")));
+    }
+
+    @Test
+    void bothStatusSummaryFormatsZipAttachmentsFromEverySelectedStatusAndOnlyTheSelectedPlan() throws Exception {
+        PlanAcademico selectedPlan = createPlan(2026, "2026-1", true);
+        PlanAcademico otherPlan = createPlan(2026, "2026-1", true);
+        Evidencia delivered = createEvidence(selectedPlan, "Terminada", "2026-1", ESTATUS_ENTREGADO,
+                List.of(createSampleFile("terminada.pdf")));
+        Evidencia inProgress = createEvidence(selectedPlan, "Abierta", "2026-1", ESTATUS_EN_PROCESO,
+                List.of(createSampleFile("abierta.pdf")));
+        createEvidence(selectedPlan, "Por hacer", "2026-1", ESTATUS_PENDIENTE,
+                List.of(createSampleFile("pendiente.pdf")));
+        createEvidence(otherPlan, "Otra actividad", "2026-1", ESTATUS_ENTREGADO,
+                List.of(createSampleFile("otra.pdf")));
+        createEvidence(selectedPlan, "Actividad de otro semestre", "2026-2", ESTATUS_EN_PROCESO,
+                List.of(createSampleFile("otro_semestre.pdf")));
+        Set<String> expectedEntries = Set.of(
+                selectedPlan.getNombrePlan() + "/Entregado/" + delivered.getIdEvidencia() + " - Terminada/terminada.pdf",
+                selectedPlan.getNombrePlan() + "/En proceso/" + inProgress.getIdEvidencia() + " - Abierta/abierta.pdf");
+        ConcentradoOptions options = new ConcentradoOptions(
+                "2026-1", selectedPlan.getIdPlanAcademico(), Set.of("Entregado", "En proceso"), true);
+
+        ArchivosConcentrado pdfFiles = reporteService.exportPeriodSummary(options, tempDir.resolve("seleccion_pdf"));
+        ArchivosConcentrado xlsxFiles = reporteService.exportPeriodSummaryXlsx(options, tempDir.resolve("seleccion_excel"));
+
+        assertEquals("seleccion_excel_adjuntos.zip", xlsxFiles.getArchivoZip().getFileName().toString());
+        for (ArchivosConcentrado files : List.of(pdfFiles, xlsxFiles)) {
+            try (ZipFile zipFile = new ZipFile(files.getArchivoZip().toFile(), StandardCharsets.UTF_8)) {
+                assertEquals(expectedEntries, Set.copyOf(listEntryNames(zipFile)));
+            }
+        }
+        String pdfText = readPdfText(pdfFiles.getArchivoPrincipal());
+        assertFalse(pdfText.contains("Otra actividad"));
+        assertFalse(pdfText.contains("Actividad de otro semestre"));
+        try (InputStream input = Files.newInputStream(xlsxFiles.getArchivoPrincipal());
+             XSSFWorkbook workbook = new XSSFWorkbook(input)) {
+            Sheet sheet = workbook.getSheetAt(0);
+            assertEquals("Entregado (1)", sheet.getRow(6).getCell(0).getStringCellValue());
+            assertEquals("En proceso (1)", sheet.getRow(11).getCell(0).getStringCellValue());
+        }
+        assertNoTempFilesLeft(tempDir);
+    }
+
+    @Test
+    void xlsxSummaryPreservesExistingFilesWhenAnAttachmentIsMissing() throws Exception {
+        PlanAcademico plan = createPlan(2026, "2026-1", true);
+        Evidencia evidence = createEvidence(plan, "Actividad abierta", "2026-1", ESTATUS_EN_PROCESO,
+                List.of(createSampleFile("adjunto.pdf")));
+        Files.delete(documentoService.resolveFile(evidence.getDocumentos().getFirst()));
+        Path workbookFile = tempDir.resolve("concentrado.xlsx");
+        Path zipFile = tempDir.resolve("concentrado_adjuntos.zip");
+        Files.writeString(workbookFile, "Documento anterior");
+        Files.writeString(zipFile, "ZIP anterior");
+        ConcentradoOptions withZip = new ConcentradoOptions(null, plan.getIdPlanAcademico(), Set.of("En proceso"), true);
+
+        assertThrows(IOException.class, () -> reporteService.exportPeriodSummaryXlsx(withZip, workbookFile));
+        assertEquals("Documento anterior", Files.readString(workbookFile));
+        assertEquals("ZIP anterior", Files.readString(zipFile));
+
+        ConcentradoOptions withoutZip = new ConcentradoOptions(null, plan.getIdPlanAcademico(), Set.of("En proceso"), false);
+        ArchivosConcentrado files = reporteService.exportPeriodSummaryXlsx(withoutZip, workbookFile);
+        try (InputStream input = Files.newInputStream(files.getArchivoPrincipal());
+             XSSFWorkbook workbook = new XSSFWorkbook(input)) {
+            assertEquals("Actividad abierta", workbook.getSheetAt(0).getRow(8).getCell(1).getStringCellValue());
+        }
+        assertNull(files.getArchivoZip());
+        assertEquals("ZIP anterior", Files.readString(zipFile));
+        assertNoTempFilesLeft(tempDir);
+    }
+
+    @Test
+    void statusSummaryRequiresAValidScopeAndAtLeastOneKnownStatus() {
+        Path destination = tempDir.resolve("invalido");
+        assertThrows(IllegalArgumentException.class,
+                () -> reporteService.exportPeriodSummary(null, destination));
+        for (ConcentradoOptions invalidOptions : List.of(
+                new ConcentradoOptions("2026-1", null, Set.of(), true),
+                new ConcentradoOptions("2026-1", null, Set.of("Desconocido"), true),
+                new ConcentradoOptions(null, null, Set.of("Entregado"), true))) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> reporteService.exportPeriodSummary(invalidOptions, destination));
+            assertThrows(IllegalArgumentException.class,
+                    () -> reporteService.exportPeriodSummaryXlsx(invalidOptions, destination));
+        }
+
+        Set<String> statuses = new HashSet<>(Set.of("Entregado"));
+        ConcentradoOptions options = new ConcentradoOptions(null, 1, statuses, false);
+        statuses.clear();
+        assertEquals(Set.of("Entregado"), options.statuses());
+        assertThrows(UnsupportedOperationException.class, () -> options.statuses().add("Pendiente"));
+    }
+
+    @Test
+    void annualExportsIncludeOnlyDeliveredRecordsAndAttachments() throws Exception {
+        PlanAcademico plan = createPlan(2026, "2026-1", true);
+        createEvidence(plan, "Registro finalizado", "2026-1", ESTATUS_ENTREGADO,
+                List.of(createSampleFile("finalizado.pdf")));
+        createEvidence(plan, "Registro abierto", "2026-1", ESTATUS_EN_PROCESO,
+                List.of(createSampleFile("abierto.pdf")));
+        createEvidence(plan, "Registro por hacer", "2026-1", ESTATUS_PENDIENTE,
+                List.of(createSampleFile("por_hacer.pdf")));
+
+        ArchivosConcentrado annualPdf = reporteService.exportAnnualReport(2026, tempDir.resolve("anual"));
+        String pdfText = readPdfText(annualPdf.getArchivoPrincipal());
+        assertTrue(pdfText.contains("Registro finalizado"));
+        assertFalse(pdfText.contains("Registro abierto"));
+        assertFalse(pdfText.contains("Registro por hacer"));
+        try (ZipFile zipFile = new ZipFile(annualPdf.getArchivoZip().toFile(), StandardCharsets.UTF_8)) {
+            List<String> entries = listEntryNames(zipFile);
+            assertEquals(1, entries.size());
+            assertTrue(entries.getFirst().endsWith("/finalizado.pdf"));
+        }
+
+        Path annualXlsx = reporteService.exportAnnualReportXlsx(2026, tempDir.resolve("anual"));
+        try (InputStream input = Files.newInputStream(annualXlsx);
+             XSSFWorkbook workbook = new XSSFWorkbook(input)) {
+            Sheet sheet = workbook.getSheetAt(0);
+            assertEquals("Registro finalizado", sheet.getRow(7).getCell(1).getStringCellValue());
             assertEquals("Puntaje de referencia", sheet.getRow(8).getCell(0).getStringCellValue());
+            assertEquals(8, sheet.getLastRowNum());
+        }
+    }
+
+    @Test
+    void annualExportsGroupSelectedStatusesFromBothSemestersAndZipTheirAttachments() throws Exception {
+        PlanAcademico firstPlan = createPlan(2026, "2026-1", true);
+        PlanAcademico secondPlan = createPlan(2026, "2026-2", true);
+        PlanAcademico draft = createPlan(2026, "2026-2", false);
+        PlanAcademico otherYear = createPlan(2025, "2025-2", true);
+        createEvidence(firstPlan, "Terminada", "2026-1", ESTATUS_ENTREGADO,
+                List.of(createSampleFile("terminada.pdf")));
+        createEvidence(secondPlan, "Abierta", "2026-2", ESTATUS_EN_PROCESO,
+                List.of(createSampleFile("abierta.pdf")));
+        createEvidence(firstPlan, "Por hacer", "2026-1", ESTATUS_PENDIENTE,
+                List.of(createSampleFile("pendiente.pdf")));
+        Evidencia draftRecord = new Evidencia();
+        draftRecord.setIdPlanAcademico(draft.getIdPlanAcademico());
+        draftRecord.setTitulo("En borrador");
+        draftRecord.setPeriodo("2026-2");
+        draftRecord.setIdTipoEvidencia(TIPO_DISENO_PLANES);
+        planService.addRecord(draftRecord);
+        createEvidence(otherYear, "De otro año", "2025-2", ESTATUS_PENDIENTE, List.of());
+
+        Set<String> statuses = Set.of("En proceso", "Pendiente");
+        assertEquals(Set.of("Abierta", "Por hacer"), Set.copyOf(reporteService.getAnnualReport(2026, statuses)
+                .stream().map(Evidencia::getTitulo).toList()));
+        assertThrows(IllegalArgumentException.class, () -> reporteService.getAnnualReport(2026, Set.of()));
+
+        ArchivosConcentrado pdf = reporteService.exportAnnualReport(2026, statuses, tempDir.resolve("anual_pdf"));
+        ArchivosConcentrado xlsx = reporteService.exportAnnualReportXlsx(2026, statuses, tempDir.resolve("anual_xlsx"));
+        String pdfText = readPdfText(pdf.getArchivoPrincipal());
+        assertTrue(pdfText.contains("En proceso (1)"));
+        assertTrue(pdfText.contains("Pendiente (1)"));
+        assertTrue(pdfText.contains("Abierta"));
+        assertTrue(pdfText.contains("Por hacer"));
+        assertFalse(pdfText.contains("Terminada"));
+
+        try (InputStream input = Files.newInputStream(xlsx.getArchivoPrincipal());
+             XSSFWorkbook workbook = new XSSFWorkbook(input)) {
+            Sheet sheet = workbook.getSheet("Reporte Anual 2026");
+            assertEquals("En proceso (1)", sheet.getRow(6).getCell(0).getStringCellValue());
+            assertEquals("Abierta", sheet.getRow(8).getCell(1).getStringCellValue());
+            assertEquals("Pendiente (1)", sheet.getRow(11).getCell(0).getStringCellValue());
+            assertEquals("Por hacer", sheet.getRow(13).getCell(1).getStringCellValue());
+            assertEquals(14, sheet.getLastRowNum());
+        }
+
+        for (ArchivosConcentrado files : List.of(pdf, xlsx)) {
+            try (ZipFile zipFile = new ZipFile(files.getArchivoZip().toFile())) {
+                List<String> paths = listEntryNames(zipFile);
+                assertEquals(2, paths.size());
+                assertTrue(paths.stream().anyMatch(path -> path.contains("/En proceso/") && path.endsWith("/abierta.pdf")));
+                assertTrue(paths.stream().anyMatch(path -> path.contains("/Pendiente/") && path.endsWith("/pendiente.pdf")));
+            }
         }
     }
 
@@ -241,10 +573,10 @@ class ReporteServiceTest {
         Path chosenFile = tempDir.resolve("salida").resolve("reporte_anual_2026");
         ArchivosConcentrado savedFiles = reporteService.exportAnnualReport(2026, chosenFile);
 
-        assertEquals("reporte_anual_2026.pdf", savedFiles.getArchivoPdf().getFileName().toString());
+        assertEquals("reporte_anual_2026.pdf", savedFiles.getArchivoPrincipal().getFileName().toString());
         assertEquals("reporte_anual_2026_adjuntos.zip", savedFiles.getArchivoZip().getFileName().toString());
 
-        String pdfText = readPdfText(savedFiles.getArchivoPdf());
+        String pdfText = readPdfText(savedFiles.getArchivoPrincipal());
         assertTrue(pdfText.contains("UNIVERSIDAD DE SONORA"));
         assertTrue(pdfText.contains("Concentrado anual de evidencias entregadas del año 2026"));
         assertTrue(pdfText.contains("Evaluación ñ α Ж"));
@@ -254,7 +586,8 @@ class ReporteServiceTest {
         assertTrue(pdfText.contains("30/06/2026"));
         assertTrue(pdfText.contains("2026-1"));
         assertTrue(pdfText.contains("2026-2"));
-        assertTrue(pdfText.contains(firstSemester.getNombreAcreditacion()));
+        // El tipo 1 no usa acreditación (RF-27)
+        assertTrue(pdfText.contains(ReporteService.NOT_APPLICABLE_ACCREDITATION));
         assertTrue(pdfText.contains("foto_ñ.jpg"));
         assertTrue(pdfText.contains("Puntaje de referencia"));
         // Sin estatus ni fecha de modificación (glosario del SRS)
@@ -275,7 +608,7 @@ class ReporteServiceTest {
             assertEquals("acta minúsculas", readZipEntry(zipFile, firstFolder + "/acta.pdf"));
             assertEquals("acta mayúsculas", readZipEntry(zipFile, firstFolder + "/ACTA (2).pdf"));
         }
-        assertNoTempFilesLeft(savedFiles.getArchivoPdf().getParent());
+        assertNoTempFilesLeft(savedFiles.getArchivoPrincipal().getParent());
     }
 
     @Test
@@ -287,12 +620,13 @@ class ReporteServiceTest {
         createEvidence(secondSemesterPlan, "Del segundo semestre", "2026-2", ESTATUS_ENTREGADO,
                 List.of(createSampleFile("segundo.pdf")));
 
-        ArchivosConcentrado savedFiles = reporteService.exportPeriodSummary("2026-1", tempDir.resolve("concentrado"));
+        ConcentradoOptions options = new ConcentradoOptions("2026-1", null, Set.of("Entregado"), true);
+        ArchivosConcentrado savedFiles = reporteService.exportPeriodSummary(options, tempDir.resolve("concentrado"));
 
-        assertEquals("concentrado.pdf", savedFiles.getArchivoPdf().getFileName().toString());
+        assertEquals("concentrado.pdf", savedFiles.getArchivoPrincipal().getFileName().toString());
         assertEquals("concentrado_adjuntos.zip", savedFiles.getArchivoZip().getFileName().toString());
-        String pdfText = readPdfText(savedFiles.getArchivoPdf());
-        assertTrue(pdfText.contains("periodo 2026-1"));
+        String pdfText = readPdfText(savedFiles.getArchivoPrincipal());
+        assertTrue(pdfText.contains("semestre 2026-1"));
         assertTrue(pdfText.contains("Del primer semestre"));
         assertFalse(pdfText.contains("Del segundo semestre"));
         try (ZipFile zipFile = new ZipFile(savedFiles.getArchivoZip().toFile())) {
@@ -306,9 +640,9 @@ class ReporteServiceTest {
     void exportAnnualReportWithNoDeliveredEvidencesWritesNoticeAndEmptyZip() throws Exception {
         ArchivosConcentrado savedFiles = reporteService.exportAnnualReport(2024, tempDir.resolve("vacio.PDF"));
 
-        assertEquals("vacio.PDF", savedFiles.getArchivoPdf().getFileName().toString());
+        assertEquals("vacio.PDF", savedFiles.getArchivoPrincipal().getFileName().toString());
         assertEquals("vacio_adjuntos.zip", savedFiles.getArchivoZip().getFileName().toString());
-        assertTrue(readPdfText(savedFiles.getArchivoPdf()).contains("No hay evidencias en estatus Entregado"));
+        assertTrue(readPdfText(savedFiles.getArchivoPrincipal()).contains("No hay evidencias en estatus Entregado"));
         try (ZipFile zipFile = new ZipFile(savedFiles.getArchivoZip().toFile())) {
             assertEquals(0, zipFile.size());
         }
@@ -358,7 +692,7 @@ class ReporteServiceTest {
 
         ArchivosConcentrado savedFiles = reporteService.exportAnnualReport(2026, tempDir.resolve("separadores.pdf"));
 
-        String pdfText = readPdfText(savedFiles.getArchivoPdf());
+        String pdfText = readPdfText(savedFiles.getArchivoPrincipal());
         assertFalse(pdfText.contains("AlfaBeta"));
         assertFalse(pdfText.contains("GammaDelta"));
         assertTrue(pdfText.contains("Gamma Delta"));
@@ -438,7 +772,7 @@ class ReporteServiceTest {
         try (ZipFile zipFile = new ZipFile(savedFiles.getArchivoZip().toFile())) {
             assertEquals(200, zipFile.size());
         }
-        assertTrue(readPdfText(savedFiles.getArchivoPdf()).contains("Evidencia número 100"));
+        assertTrue(readPdfText(savedFiles.getArchivoPrincipal()).contains("Evidencia número 100"));
     }
 
     private PlanAcademico createPlan(int year, String period, boolean activate) throws Exception {

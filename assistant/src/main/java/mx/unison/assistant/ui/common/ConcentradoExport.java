@@ -12,36 +12,43 @@ import javax.swing.JOptionPane;
 import javax.swing.SwingWorker;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import mx.unison.assistant.model.ArchivosConcentrado;
-import mx.unison.assistant.service.ReporteService;
+import mx.unison.assistant.service.AppServices;
 
-// Pasos de pantalla que comparten el concentrado anual (Reportes) y el de periodo (Seguimiento):
-// elegir dónde guardar el PDF, confirmar los dos archivos y exportar en segundo plano
 public final class ConcentradoExport {
 
     private ConcentradoExport() {
     }
 
-    // Regresa la ruta del PDF, o null si el usuario cancela en el selector o en la confirmación
-    public static Path askPdfDestination(Component parent, String dialogTitle, String suggestedFileName) {
+    public static Path askPdfDestination(AppServices services, Component parent,
+            String dialogTitle, String suggestedFileName) {
+        return askDestination(services, parent, dialogTitle, suggestedFileName, false, true);
+    }
+
+    public static Path askDestination(AppServices services, Component parent, String dialogTitle, String suggestedFileName,
+            boolean excel, boolean includeAttachmentsZip) {
         JFileChooser fileChooser = new JFileChooser();
         fileChooser.setDialogTitle(dialogTitle);
-        fileChooser.setFileFilter(new FileNameExtensionFilter("Documento PDF (*.pdf)", "pdf"));
+        fileChooser.setFileFilter(excel
+                ? new FileNameExtensionFilter("Libro de Excel (*.xlsx)", "xlsx")
+                : new FileNameExtensionFilter("Documento PDF (*.pdf)", "pdf"));
         fileChooser.setSelectedFile(new File(suggestedFileName));
 
         int selection = fileChooser.showSaveDialog(parent);
         if (selection != JFileChooser.APPROVE_OPTION) {
             return null;
         }
-        Path pdfPath = ReporteService.normalizePdfPath(fileChooser.getSelectedFile().toPath());
-        Path zipPath = ReporteService.zipPathFor(pdfPath);
-        String message = "Se guardarán dos archivos:\n"
-            + describeDestination(pdfPath) + "\n"
-            + describeDestination(zipPath) + "\n\n"
-            + "¿Deseas continuar?";
-        if (!Ui.confirm(parent, message)) {
+        Path selectedFile = fileChooser.getSelectedFile().toPath();
+        ArchivosConcentrado destinations = services.reportes.resolveExportPaths(selectedFile, excel, includeAttachmentsZip);
+        Path documentPath = destinations.getArchivoPrincipal();
+        Path zipPath = destinations.getArchivoZip();
+        String message = zipPath != null
+                ? "Se guardarán dos archivos:\n" + describeDestination(documentPath) + "\n"
+                        + describeDestination(zipPath)
+                : "Se guardará un archivo:\n" + describeDestination(documentPath);
+        if (!Ui.confirm(parent, message + "\n\n¿Deseas continuar?")) {
             return null;
         }
-        return pdfPath;
+        return documentPath;
     }
 
     private static String describeDestination(Path path) {
@@ -70,12 +77,14 @@ public final class ConcentradoExport {
                 onFinished.run();
                 try {
                     ArchivosConcentrado savedFiles = get();
+                    String savedPaths = savedFiles.getArchivoPrincipal().toString();
+                    if (savedFiles.getArchivoZip() != null) {
+                        savedPaths += "\n" + savedFiles.getArchivoZip();
+                    }
                     Ui.info(
                         parent,
                         "Reporte exportado",
-                        "Se guardó " + reportName + " en:\n"
-                            + savedFiles.getArchivoPdf() + "\n"
-                            + savedFiles.getArchivoZip()
+                        "Se guardó " + reportName + " en:\n" + savedPaths
                     );
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();

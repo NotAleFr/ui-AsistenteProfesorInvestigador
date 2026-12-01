@@ -1,23 +1,25 @@
 package mx.unison.assistant.ui.views;
 
 import java.awt.*;
-import java.io.File;
 import java.math.BigDecimal;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Year;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.concurrent.ExecutionException;
+import java.util.Map;
+import java.util.Set;
 import javax.swing.*;
-import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.DefaultTableModel;
 
+import mx.unison.assistant.model.ConcentradoOptions;
 import mx.unison.assistant.model.Evidencia;
 import mx.unison.assistant.service.AppServices;
 import mx.unison.assistant.service.ReporteService;
 import mx.unison.assistant.ui.common.ConcentradoExport;
 import mx.unison.assistant.ui.common.PageHeader;
+import mx.unison.assistant.ui.common.TableCopySupport;
 import mx.unison.assistant.ui.common.Ui;
 
 public class ReportesView extends JPanel {
@@ -25,14 +27,17 @@ public class ReportesView extends JPanel {
     private final AppServices services;
 
     private final JComboBox<Integer> yearCombo = new JComboBox<>();
-    private final JLabel reportSubtitle = new JLabel();
+    private final JTextField reportSubtitle = new JTextField();
+    private final JTextPane academicDetails = new JTextPane();
     private final JLabel emptyNoticeLabel = new JLabel();
+    private final Map<String, JCheckBox> statusChecks = new LinkedHashMap<>();
     private final JButton exportExcelButton;
     private final JButton exportAnnualButton;
 
     private DefaultTableModel previewModel;
     private int selectedYear = Year.now().getValue();
-    private List<Evidencia> currentEvidences = List.of();
+    private List<Evidencia> annualEvidences = List.of();
+    private boolean exportRunning;
     private boolean updatingYearCombo;
     // true si falló la consulta del año: la tabla vacía no significa que el año no tenga evidencias
     private boolean yearLoadFailed;
@@ -61,6 +66,7 @@ public class ReportesView extends JPanel {
     }
 
     public void reload() {
+        refreshAcademicName();
         List<Integer> availableYears = fetchAvailableYears();
         int targetYear = availableYears.contains(selectedYear) ? selectedYear : availableYears.get(0);
 
@@ -76,6 +82,16 @@ public class ReportesView extends JPanel {
         }
 
         loadYear(targetYear);
+    }
+
+    private void refreshAcademicName() {
+        try {
+            String academicName = services.auth.getAcademicName()
+                    .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+            academicDetails.setText("<html><b>Académico:</b> " + academicName + "</html>");
+        } catch (SQLException failure) {
+            showError("No se pudo cargar el nombre de la cuenta local.");
+        }
     }
 
     private List<Integer> fetchAvailableYears() {
@@ -98,6 +114,7 @@ public class ReportesView extends JPanel {
         JLabel yearLabel = new JLabel("Año del reporte:");
         yearLabel.setForeground(UIManager.getColor("Text.secondaryForeground"));
 
+        TableCopySupport.install(yearCombo);
         yearCombo.setPreferredSize(new Dimension(100, 32));
         yearCombo.addActionListener(e -> {
             if (updatingYearCombo) {
@@ -111,6 +128,16 @@ public class ReportesView extends JPanel {
 
         bar.add(yearLabel);
         bar.add(yearCombo);
+        JLabel statusLabel = new JLabel("Estatus");
+        statusLabel.setForeground(UIManager.getColor("Text.secondaryForeground"));
+        bar.add(statusLabel);
+        for (String status : ConcentradoOptions.STATUS_ORDER) {
+            JCheckBox checkBox = new JCheckBox(status, true);
+            checkBox.setOpaque(false);
+            checkBox.addItemListener(event -> updatePreview());
+            statusChecks.put(status, checkBox);
+            bar.add(checkBox);
+        }
         return bar;
     }
 
@@ -130,7 +157,7 @@ public class ReportesView extends JPanel {
         ));
 
         sheet.add(createDocumentHeader(), BorderLayout.NORTH);
-        sheet.add(createDeliveredTable(), BorderLayout.CENTER);
+        sheet.add(createEvidenceTable(), BorderLayout.CENTER);
         backdrop.add(sheet, BorderLayout.CENTER);
 
         JScrollPane scroll = new JScrollPane(backdrop);
@@ -150,7 +177,7 @@ public class ReportesView extends JPanel {
             + "CAMPUS HERMOSILLO"
         );
         uniLabel.setEditable(false);
-        uniLabel.setFocusable(false);
+        TableCopySupport.makeCopyable(uniLabel);
         uniLabel.setLineWrap(true);
         uniLabel.setWrapStyleWord(true);
         uniLabel.setOpaque(false);
@@ -158,6 +185,10 @@ public class ReportesView extends JPanel {
         uniLabel.putClientProperty("FlatLaf.style", "font: semibold, size: 14");
         uniLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
+        reportSubtitle.setEditable(false);
+        reportSubtitle.setOpaque(false);
+        reportSubtitle.setBorder(null);
+        TableCopySupport.makeCopyable(reportSubtitle);
         reportSubtitle.putClientProperty("FlatLaf.style", "font: semibold, size: 15");
         reportSubtitle.setAlignmentX(Component.LEFT_ALIGNMENT);
 
@@ -168,7 +199,14 @@ public class ReportesView extends JPanel {
             BorderFactory.createMatteBorder(1, 0, 1, 0, UIManager.getColor("Panel.borderColor")),
             BorderFactory.createEmptyBorder(10, 0, 10, 0)
         ));
-        metaRow.add(new JLabel("<html><b>Académico:</b> Dra. Mery Helen Pesantes Espinoza</html>"), BorderLayout.WEST);
+        academicDetails.setContentType("text/html");
+        academicDetails.putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, true);
+        academicDetails.setFont(UIManager.getFont("Label.font"));
+        academicDetails.setEditable(false);
+        academicDetails.setOpaque(false);
+        academicDetails.setBorder(null);
+        TableCopySupport.makeCopyable(academicDetails);
+        metaRow.add(academicDetails, BorderLayout.CENTER);
 
         docHeader.add(uniLabel);
         docHeader.add(Box.createVerticalStrut(16));
@@ -178,14 +216,16 @@ public class ReportesView extends JPanel {
         return docHeader;
     }
 
-    private JPanel createDeliveredTable() {
+    private JPanel createEvidenceTable() {
         JPanel panel = new JPanel(new BorderLayout(0, 8));
         panel.setOpaque(false);
 
-        JLabel sectionTitle = new JLabel("Evidencias concluidas (Entregado)");
+        JLabel sectionTitle = new JLabel("Evidencias");
         sectionTitle.putClientProperty("FlatLaf.style", "font: semibold, size: 14");
 
-        String[] columns = { "Categoría", "Título", "Tipo de actividad", "Criterio", "Periodo", "Puntaje", "Documentos" };
+        String[] columns = {
+            "Estatus", "Categoría", "Título", "Tipo de actividad", "Criterio", "Periodo", "Acreditación", "Puntaje", "Documentos"
+        };
         previewModel = new DefaultTableModel(columns, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
@@ -196,6 +236,7 @@ public class ReportesView extends JPanel {
         JTable table = new JTable(previewModel);
         table.getTableHeader().setReorderingAllowed(false);
         table.setDefaultRenderer(Object.class, Ui.tooltipCellRenderer());
+        TableCopySupport.install(table);
 
         JPanel tableBox = new JPanel(new BorderLayout());
         tableBox.setBackground(Color.WHITE);
@@ -216,158 +257,107 @@ public class ReportesView extends JPanel {
     public void loadYear(int year) {
         this.selectedYear = year;
         reportSubtitle.setText("Informe anual de las actividades académicas para el año escolar " + year);
+        reportSubtitle.setCaretPosition(0);
 
-        previewModel.setRowCount(0);
         yearLoadFailed = false;
         try {
-            currentEvidences = services.reportes.getAnnualReport(year);
+            annualEvidences = services.reportes.getAnnualReport(year, statusChecks.keySet());
         } catch (SQLException e) {
-            currentEvidences = List.of();
+            annualEvidences = List.of();
             yearLoadFailed = true;
             showError("No se pudieron cargar las evidencias del año " + year + ": " + e.getMessage());
         }
 
-        for (Evidencia evidence : currentEvidences) {
+        updatePreview();
+    }
+
+    private Set<String> selectedStatuses() {
+        Set<String> statuses = new LinkedHashSet<>();
+        for (Map.Entry<String, JCheckBox> entry : statusChecks.entrySet()) {
+            if (entry.getValue().isSelected()) {
+                statuses.add(entry.getKey());
+            }
+        }
+        return statuses;
+    }
+
+    private void updatePreview() {
+        Set<String> statuses = selectedStatuses();
+        previewModel.setRowCount(0);
+        for (Evidencia evidence : annualEvidences) {
+            if (!statuses.contains(evidence.getNombreEstatus())) {
+                continue;
+            }
             previewModel.addRow(new Object[] {
+                evidence.getNombreEstatus(),
                 safeText(evidence.getNombreCategoria()),
                 safeText(evidence.getTitulo()),
                 safeText(evidence.getNombreTipoEvidencia()),
                 formatCriterion(evidence.getNombreOpcion()),
                 safeText(evidence.getPeriodo()),
-                formatScore(evidence.getPuntajeOpcion()),
+                services.reportes.accreditationLabel(evidence),
+                evidence.getIdOpcion() > 0 ? formatScore(evidence.getPuntajeOpcion()) : "—",
                 ReporteService.formatDocumentsPreview(evidence.getDocumentos())
             });
         }
 
-        boolean hasRows = !currentEvidences.isEmpty();
         if (yearLoadFailed) {
-            emptyNoticeLabel.setText("No se pudieron cargar las evidencias del año " + year + ".");
+            emptyNoticeLabel.setText("No se pudieron cargar las evidencias del año " + selectedYear + ".");
+        } else if (statuses.isEmpty()) {
+            emptyNoticeLabel.setText("Selecciona al menos un estatus.");
         } else {
-            emptyNoticeLabel.setText("No hay evidencias en estatus \"Entregado\" para el año " + year + ".");
+            emptyNoticeLabel.setText("No hay evidencias con los estatus seleccionados en " + selectedYear + ".");
         }
-        emptyNoticeLabel.setVisible(!hasRows);
+        emptyNoticeLabel.setVisible(previewModel.getRowCount() == 0);
+        updateExportButtons();
     }
 
     public void onExportExcel() {
-        if (yearLoadFailed) {
-            showYearNotLoadedError();
-            return;
-        }
-        if (currentEvidences.isEmpty()) {
-            boolean proceed = Ui.confirm(
-                this,
-                "El año " + selectedYear + " no tiene evidencias en estatus \"Entregado\".\n"
-                    + "¿Deseas exportar el archivo Excel vacío de todos modos?"
-            );
-            if (!proceed) {
-                return;
-            }
-        }
-
-        Path destinationPath = chooseExcelDestination(selectedYear);
-        if (destinationPath == null) {
-            return;
-        }
-
-        if (Files.exists(destinationPath)
-                && !Ui.confirm(this, "El archivo ya existe:\n" + destinationPath + "\n\n¿Deseas reemplazarlo?")) {
-            return;
-        }
-
-        runExcelExportInBackground(selectedYear, destinationPath);
+        exportAnnual(true);
     }
 
-    private Path chooseExcelDestination(int year) {
-        JFileChooser fileChooser = new JFileChooser();
-        fileChooser.setDialogTitle("Guardar reporte anual en Excel");
-        fileChooser.setFileFilter(new FileNameExtensionFilter("Libro de Excel (*.xlsx)", "xlsx"));
-        fileChooser.setSelectedFile(new File("reporte_anual_" + year + ".xlsx"));
-
-        int selection = fileChooser.showSaveDialog(this);
-        if (selection != JFileChooser.APPROVE_OPTION) {
-            return null;
-        }
-        return ReporteService.normalizeXlsxPath(fileChooser.getSelectedFile().toPath());
-    }
-
-    private void runExcelExportInBackground(int year, Path destinationPath) {
-        setExportRunning(true);
-
-        SwingWorker<Path, Void> exportWorker = new SwingWorker<>() {
-            @Override
-            protected Path doInBackground() throws Exception {
-                return services.reportes.exportAnnualReportXlsx(year, destinationPath);
-            }
-
-            @Override
-            protected void done() {
-                setExportRunning(false);
-                try {
-                    Path savedPath = get();
-                    Ui.info(
-                        ReportesView.this,
-                        "Reporte exportado",
-                        "Se guardó el reporte anual en:\n" + savedPath.toAbsolutePath()
-                    );
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    showError("La exportación a Excel fue interrumpida.");
-                } catch (ExecutionException e) {
-                    Throwable cause = e.getCause() != null ? e.getCause() : e;
-                    showError("No se pudo exportar el archivo Excel: " + cause.getMessage());
-                }
-            }
-        };
-        exportWorker.execute();
-    }
-
-    // Concentrado anual (RF-18): un PDF con las evidencias entregadas y un ZIP con sus adjuntos
     public void onExport() {
-        if (yearLoadFailed) {
-            showYearNotLoadedError();
+        exportAnnual(false);
+    }
+
+    private void exportAnnual(boolean excel) {
+        Set<String> statuses = selectedStatuses();
+        if (yearLoadFailed || statuses.isEmpty() || exportRunning) {
             return;
         }
         int year = selectedYear;
-        if (currentEvidences.isEmpty()) {
-            boolean proceed = Ui.confirm(
-                this,
-                "El concentrado anual de " + year + " está vacío: no hay evidencias en estatus \"Entregado\".\n"
-                    + "¿Deseas exportarlo de todos modos?"
-            );
-            if (!proceed) {
-                return;
-            }
+        if (previewModel.getRowCount() == 0 && !Ui.confirm(this,
+                "No hay evidencias con los estatus seleccionados en " + year + ".\n"
+                + "¿Deseas exportar el reporte vacío?")) {
+            return;
         }
 
-        Path pdfPath = ConcentradoExport.askPdfDestination(
-            this, "Guardar reporte anual (PDF + ZIP de adjuntos)", "reporte_anual_" + year + ".pdf");
-        if (pdfPath == null) {
+        String format = excel ? "Excel" : "PDF";
+        String extension = excel ? ".xlsx" : ".pdf";
+        Path destination = ConcentradoExport.askDestination(services, this,
+                "Guardar reporte anual (" + format + " + ZIP de adjuntos)", "reporte_anual_" + year + extension,
+                excel, true);
+        if (destination == null) {
             return;
         }
 
         setExportRunning(true);
-        ConcentradoExport.runInBackground(
-            this,
-            "el reporte anual " + year,
-            () -> services.reportes.exportAnnualReport(year, pdfPath),
-            () -> setExportRunning(false)
-        );
+        ConcentradoExport.runInBackground(this, "el reporte anual " + year,
+                () -> excel ? services.reportes.exportAnnualReportXlsx(year, statuses, destination)
+                            : services.reportes.exportAnnualReport(year, statuses, destination),
+                () -> setExportRunning(false));
     }
 
-    // Mientras corre una exportación no se puede iniciar otra
     private void setExportRunning(boolean running) {
-        exportExcelButton.setEnabled(!running);
-        exportAnnualButton.setEnabled(!running);
-        if (running) {
-            setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
-        } else {
-            setCursor(Cursor.getDefaultCursor());
-        }
+        exportRunning = running;
+        setCursor(running ? Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR) : Cursor.getDefaultCursor());
+        updateExportButtons();
     }
 
-    private void showYearNotLoadedError() {
-        showError("No se pudieron cargar las evidencias del año " + selectedYear
-            + ", así que no se puede exportar. Vuelve a elegir el año e intenta de nuevo.");
+    private void updateExportButtons() {
+        boolean canExport = !exportRunning && !yearLoadFailed && !selectedStatuses().isEmpty();
+        exportExcelButton.setEnabled(canExport);
+        exportAnnualButton.setEnabled(canExport);
     }
 
     private void showError(String message) {

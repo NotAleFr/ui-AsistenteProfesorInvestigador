@@ -22,11 +22,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import mx.unison.assistant.model.Documento;
 import mx.unison.assistant.model.Evidencia;
 import mx.unison.assistant.model.Fechas;
 
-// Genera el PDF del concentrado de evidencias entregadas, anual (RF-18) o de periodo (RF-16)
 class PdfExporter {
 
     // Inter viene en flatlaf-fonts-inter; se incrusta para mostrar acentos, ñ y otros alfabetos
@@ -64,33 +64,51 @@ class PdfExporter {
         checkAllTextCanBeDrawn(rows, loadFont(REGULAR_FONT_FILE));
     }
 
-    // Textos del concentrado anual (RF-18)
-    static ReportTexts annualReportTexts(int year) {
-        return new ReportTexts(
-                "Concentrado anual de evidencias entregadas del año " + year,
-                "No hay evidencias en estatus Entregado para este año.");
+    void checkReportCanBeDrawn(List<Evidencia> evidences, String subtitle) throws IOException {
+        checkReportCanBeDrawn(evidences);
+        checkSubtitleCanBeDrawn(subtitle, loadFont(BOLD_FONT_FILE));
     }
 
-    // Textos del concentrado de un periodo (RF-16), por ejemplo 2026-1
-    static ReportTexts periodSummaryTexts(String period) {
+    // Textos del concentrado anual (RF-18)
+    static ReportTexts annualReportTexts(int year, String academicName) {
         return new ReportTexts(
-                "Concentrado de evidencias entregadas del periodo " + period,
-                "No hay evidencias en estatus Entregado para este periodo.");
+                "Concentrado anual de evidencias entregadas del año " + year,
+                "No hay evidencias en estatus Entregado para este año.", academicName);
     }
 
     void writeReport(ReportTexts texts, List<Evidencia> deliveredEvidences, Path outputFile) throws IOException {
-        List<Evidencia> rows = deliveredEvidences != null ? deliveredEvidences : List.of();
+        writeReport(texts, deliveredEvidences, Map.of(), outputFile);
+    }
+
+    void writeStatusSummary(String subtitle, String academicName, Map<String, List<Evidencia>> rowsByStatus,
+            List<Evidencia> rows, Path outputFile) throws IOException {
+        writeReport(new ReportTexts(subtitle, "No hay evidencias en este estatus.", academicName),
+                rows, rowsByStatus, outputFile);
+    }
+
+    private void writeReport(ReportTexts texts, List<Evidencia> evidences,
+            Map<String, List<Evidencia>> rowsByStatus, Path outputFile) throws IOException {
+        List<Evidencia> rows = evidences != null ? evidences : List.of();
         BaseFont regularFont = loadFont(REGULAR_FONT_FILE);
         BaseFont boldFont = loadFont(BOLD_FONT_FILE);
 
         // Se revisa antes de escribir: el PDF sale completo o no sale
         checkAllTextCanBeDrawn(rows, regularFont);
+        checkSubtitleCanBeDrawn(texts.subtitle, boldFont);
 
         ReportFonts fonts = new ReportFonts(regularFont, boldFont);
-        writeDocument(texts, rows, fonts, outputFile);
+        writeDocument(texts, rows, rowsByStatus, fonts, outputFile);
     }
 
-    private void writeDocument(ReportTexts texts, List<Evidencia> rows, ReportFonts fonts, Path outputFile)
+    private static void checkSubtitleCanBeDrawn(String subtitle, BaseFont boldFont) throws IOException {
+        String missingCharacters = findCharactersWithoutGlyph(subtitle, boldFont);
+        if (!missingCharacters.isEmpty()) {
+            throw new IOException("El encabezado del PDF contiene caracteres no compatibles: " + missingCharacters);
+        }
+    }
+
+    private void writeDocument(ReportTexts texts, List<Evidencia> rows,
+            Map<String, List<Evidencia>> rowsByStatus, ReportFonts fonts, Path outputFile)
             throws IOException {
         Document document = new Document(PageSize.LETTER.rotate(), PAGE_MARGIN, PAGE_MARGIN, PAGE_MARGIN, PAGE_MARGIN);
         try (OutputStream outputStream = Files.newOutputStream(outputFile)) {
@@ -99,7 +117,15 @@ class PdfExporter {
             document.open();
 
             writeDocumentHeader(document, texts, fonts);
-            document.add(createEvidenceTable(rows, texts.emptyMessage, fonts));
+            if (rowsByStatus.isEmpty()) {
+                document.add(createEvidenceTable(rows, texts.emptyMessage, fonts, null));
+            } else {
+                for (Map.Entry<String, List<Evidencia>> section : rowsByStatus.entrySet()) {
+                    List<Evidencia> statusRows = section.getValue();
+                    String heading = section.getKey() + " (" + statusRows.size() + ")";
+                    document.add(createEvidenceTable(statusRows, texts.emptyMessage, fonts, heading));
+                }
+            }
 
             document.close();
         } catch (DocumentException e) {
@@ -125,18 +151,27 @@ class PdfExporter {
 
         Paragraph academicParagraph = new Paragraph();
         academicParagraph.add(new Phrase("Académico: ", fonts.bold));
-        academicParagraph.add(new Phrase(ReportHeader.ACADEMIC_NAME, fonts.body));
+        academicParagraph.add(new Phrase(texts.academicName, fonts.body));
         academicParagraph.setSpacingAfter(10);
         document.add(academicParagraph);
     }
 
-    private PdfPTable createEvidenceTable(List<Evidencia> rows, String emptyMessage, ReportFonts fonts) {
+    private PdfPTable createEvidenceTable(List<Evidencia> rows, String emptyMessage, ReportFonts fonts,
+            String heading) {
         PdfPTable table = new PdfPTable(COLUMN_WIDTHS);
         table.setWidthPercentage(100);
         // El encabezado de la tabla se repite en cada página
-        table.setHeaderRows(1);
+        table.setHeaderRows(heading == null ? 1 : 2);
         // Una fila larga puede continuar en la página siguiente
         table.setSplitLate(false);
+
+        if (heading != null) {
+            PdfPCell headingCell = createBorderedCell(heading, fonts.subtitle);
+            headingCell.setColspan(TABLE_COLUMNS.length);
+            headingCell.setBorder(Rectangle.NO_BORDER);
+            table.addCell(headingCell);
+            table.setSpacingBefore(10);
+        }
 
         for (String columnName : TABLE_COLUMNS) {
             table.addCell(createHeaderCell(columnName, fonts.bold));
@@ -146,6 +181,9 @@ class PdfExporter {
             PdfPCell emptyCell = createBorderedCell(emptyMessage, fonts.body);
             emptyCell.setColspan(TABLE_COLUMNS.length);
             table.addCell(emptyCell);
+            if (heading != null) {
+                addTotalRow(table, BigDecimal.ZERO, fonts);
+            }
             return table;
         }
 
@@ -188,7 +226,7 @@ class PdfExporter {
         rowTexts.add(textOrDefault(evidence.getNombreOpcion(), "Sin criterio"));
         rowTexts.add(textOrDefault(evidence.getPeriodo(), ""));
         rowTexts.add(formatDates(evidence.getFechaInicio(), evidence.getFechaFinalizacion()));
-        rowTexts.add(textOrDefault(evidence.getNombreAcreditacion(), "Sin acreditación"));
+        rowTexts.add(ReporteService.accreditationText(evidence));
         rowTexts.add(formatScore(BigDecimal.valueOf(evidence.getPuntajeOpcion())));
         rowTexts.add(formatDocumentNames(evidence.getDocumentos()));
         return rowTexts;
@@ -320,10 +358,12 @@ class PdfExporter {
     static final class ReportTexts {
         final String subtitle;
         final String emptyMessage;
+        final String academicName;
 
-        ReportTexts(String subtitle, String emptyMessage) {
+        ReportTexts(String subtitle, String emptyMessage, String academicName) {
             this.subtitle = subtitle;
             this.emptyMessage = emptyMessage;
+            this.academicName = academicName;
         }
     }
 

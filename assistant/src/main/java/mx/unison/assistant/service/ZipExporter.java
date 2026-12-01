@@ -47,6 +47,18 @@ class ZipExporter {
         return cleanSegment(text, MAX_FOLDER_NAME_LENGTH);
     }
 
+    static String uniqueFolderName(String folderName, Set<String> usedFolderNames) {
+        String baseName = cleanFolderName(folderName);
+        String candidate = baseName;
+        int copyNumber = 2;
+        while (!usedFolderNames.add(candidate.toLowerCase(Locale.ROOT))) {
+            String suffix = " (" + copyNumber + ")";
+            candidate = cutToLength(baseName, MAX_FOLDER_NAME_LENGTH - suffix.length()) + suffix;
+            copyNumber++;
+        }
+        return candidate;
+    }
+
     // Igual que cleanFolderName, pero conserva la extensión del archivo
     static String cleanFileName(String fileName) {
         String text = fileName != null ? toComposedForm(fileName).trim() : "";
