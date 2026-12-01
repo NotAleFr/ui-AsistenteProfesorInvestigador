@@ -94,6 +94,11 @@ public class Ui {
         return button(text, "danger", onClick);
     }
 
+    // Acción destructiva secundaria: borde y texto rojos sobre fondo blanco
+    public static JButton dangerOutlineButton(String text, Runnable onClick) {
+        return button(text, "dangerOutline", onClick);
+    }
+
     public static JButton linkButton(String text, Runnable onClick) {
         JButton btn = button(text, "link", onClick);
         btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));

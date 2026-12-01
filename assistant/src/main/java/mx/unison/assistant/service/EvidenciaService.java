@@ -8,10 +8,11 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import mx.unison.assistant.data.CatalogoDAO;
 import mx.unison.assistant.data.EvidenciaDAO;
+import mx.unison.assistant.model.Acreditacion;
 import mx.unison.assistant.model.Documento;
 import mx.unison.assistant.model.Evidencia;
-import mx.unison.assistant.model.Periodo;
 
 // Los filtros y la búsqueda los hace la pantalla sobre la lista ya cargada (RF-11, RF-13)
 public class EvidenciaService {
@@ -26,11 +27,14 @@ public class EvidenciaService {
     ) {}
 
     private final EvidenciaDAO evidenciaDAO;
+    private final CatalogoDAO catalogoDAO;
     private final DocumentoService documentoService;
     private final AlertaService alertaService;
 
-    public EvidenciaService(EvidenciaDAO evidenciaDAO, DocumentoService documentoService, AlertaService alertaService) {
+    public EvidenciaService(EvidenciaDAO evidenciaDAO, CatalogoDAO catalogoDAO,
+                            DocumentoService documentoService, AlertaService alertaService) {
         this.evidenciaDAO = evidenciaDAO;
+        this.catalogoDAO = catalogoDAO;
         this.documentoService = documentoService;
         this.alertaService = alertaService;
     }
@@ -64,24 +68,37 @@ public class EvidenciaService {
         return new ResumenIndicadores(total, entregadas, pendientes, enProceso, avance);
     }
 
-    // newFiles y removed pueden ser null. Regresa los nombres de adjuntos que no se pudieron borrar del disco.
+    /**
+     * Guarda el seguimiento de una evidencia (RF-14): estatus, acreditación, opción, fechas, notas y adjuntos.
+     * Título, periodo, año, tipo y plan se toman de lo guardado y no cambian.
+     *
+     * @param evidencia evidencia con los campos de seguimiento editados.
+     * @param newFiles archivos a adjuntar; puede ser null.
+     * @param removed adjuntos a quitar; puede ser null.
+     * @return nombres de adjuntos que no se pudieron borrar del disco.
+     * @throws IllegalArgumentException si falta el estatus, la acreditación no aplica al tipo,
+     *                                  las fechas no son válidas o el registro ya no existe.
+     * @throws IllegalStateException si el plan del registro ya no está activo.
+     */
     public List<String> updateTracking(Evidencia evidencia, List<File> newFiles, List<Documento> removed)
             throws SQLException, IOException {
         if (evidencia == null || evidencia.getIdEvidencia() <= 0) {
             throw new IllegalArgumentException("La evidencia a editar no tiene un ID válido.");
         }
-        RegistroValidator.validateRecord(evidencia);
-        if (evidencia.getIdEstatus() <= 0 || evidencia.getIdAcreditacion() <= 0) {
-            throw new IllegalArgumentException("Selecciona el estatus y la acreditación.");
+        if (evidencia.getIdEstatus() <= 0) {
+            throw new IllegalArgumentException("Selecciona el estatus.");
         }
         validateDates(evidencia);
         validateFiles(newFiles);
-        if (evidenciaDAO.findById(evidencia.getIdEvidencia()).isEmpty()) {
-            throw new IllegalArgumentException("El registro ya no existe.");
+        Optional<Evidencia> saved = evidenciaDAO.findById(evidencia.getIdEvidencia());
+        if (saved.isEmpty()) {
+            throw new IllegalArgumentException(EvidenciaDAO.MISSING_RECORD_MESSAGE);
         }
+        Evidencia existing = saved.get();
+        keepRegistrationFields(existing, evidencia);
+        applyAccreditationRules(existing, evidencia);
 
-        evidencia.setAnio(Periodo.yearOf(evidencia.getPeriodo()));
-        List<Documento> stagedDocuments = stageNewFiles(evidencia, newFiles);
+        List<Documento> stagedDocuments = stageNewFiles(existing, newFiles);
         try {
             evidenciaDAO.saveTrackingChanges(evidencia, stagedDocuments, removed);
         } catch (SQLException | RuntimeException e) {
@@ -95,16 +112,41 @@ public class EvidenciaService {
         return undeletedFileNames;
     }
 
-    private List<Documento> stageNewFiles(Evidencia evidencia, List<File> newFiles) throws IOException, SQLException {
+    // Los datos de alta no se editan en Seguimiento (RF-14): se copian de lo guardado
+    private void keepRegistrationFields(Evidencia existing, Evidencia evidencia) {
+        evidencia.setTitulo(existing.getTitulo());
+        evidencia.setAnio(existing.getAnio());
+        evidencia.setPeriodo(existing.getPeriodo());
+        evidencia.setIdTipoEvidencia(existing.getIdTipoEvidencia());
+        evidencia.setIdPlanAcademico(existing.getIdPlanAcademico());
+    }
+
+    // Si el tipo no usa acreditación se conserva la guardada; si la usa, debe ser una permitida (RF-27)
+    private void applyAccreditationRules(Evidencia existing, Evidencia evidencia) throws SQLException {
+        List<Acreditacion> allowedAccreditations =
+                catalogoDAO.findAllowedAccreditations(existing.getIdTipoEvidencia());
+        if (allowedAccreditations.isEmpty()) {
+            evidencia.setIdAcreditacion(existing.getIdAcreditacion());
+            return;
+        }
+        for (Acreditacion allowed : allowedAccreditations) {
+            if (allowed.getIdAcreditacion() == evidencia.getIdAcreditacion()) {
+                return;
+            }
+        }
+        throw new IllegalArgumentException("Selecciona una acreditación válida para este tipo de actividad.");
+    }
+
+    private List<Documento> stageNewFiles(Evidencia existing, List<File> newFiles) throws IOException, SQLException {
         if (newFiles == null || newFiles.isEmpty()) {
             return List.of();
         }
-        String categoryName = evidenciaDAO.findCategoryNameByType(evidencia.getIdTipoEvidencia())
+        int categoryId = evidenciaDAO.findCategoryIdByType(existing.getIdTipoEvidencia())
                 .orElseThrow(() -> new IllegalArgumentException("El tipo de actividad seleccionado no existe."));
         List<Documento> stagedDocuments = new ArrayList<>();
         try {
             for (File file : newFiles) {
-                stagedDocuments.add(documentoService.stageFile(file, evidencia.getIdEvidencia(), categoryName));
+                stagedDocuments.add(documentoService.stageFile(file, existing.getIdEvidencia(), categoryId));
             }
         } catch (IOException e) {
             deleteFilesQuietly(stagedDocuments);

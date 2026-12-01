@@ -19,13 +19,13 @@ import mx.unison.assistant.data.DatabaseConnection.HealthResult;
 import mx.unison.assistant.data.DatabaseConnection.HealthStatus;
 import mx.unison.assistant.service.AppServices;
 import mx.unison.assistant.ui.frame.MainWindow;
+import mx.unison.assistant.ui.dialogs.AccesoUsuarioDialog;
 
 public class Main {
 
     private static final Logger LOGGER = Logger.getLogger(Main.class.getName());
 
     public static void main(String[] args) {
-        // Dejenlo arriba para que todo tenga el estilo del flatlaf
         FlatInterFont.install();
         FlatLaf.registerCustomDefaultsSource("theme");
 
@@ -37,9 +37,30 @@ public class Main {
 
         SwingUtilities.invokeLater(() -> {
             if (prepareDatabase()) {
-                new MainWindow(new AppServices()).show();
+                openAfterAuthentication();
             }
         });
+    }
+
+    private static void openAfterAuthentication() {
+        try {
+            AppServices services = new AppServices();
+            boolean hasUser = services.auth.hasUser();
+            boolean demoWithoutUser = Boolean.getBoolean(DatabaseConnection.DEMO_PROPERTY) && !hasUser;
+            if (demoWithoutUser) {
+                new MainWindow(services).show();
+                return;
+            }
+            AccesoUsuarioDialog access = new AccesoUsuarioDialog(null, services);
+            if (hasUser ? access.showLogin() : access.showSetup()) {
+                new MainWindow(services).show();
+            }
+        } catch (SQLException | RuntimeException failure) {
+            String message = "No se pudo abrir el asistente. Revisa la base de datos y vuelve a intentarlo.";
+            LOGGER.log(Level.WARNING, message, failure);
+            JOptionPane.showMessageDialog(null, message, "Acceso al asistente",
+                    JOptionPane.ERROR_MESSAGE);
+        }
     }
 
     private static boolean prepareDatabase() {

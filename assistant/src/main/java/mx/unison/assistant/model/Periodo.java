@@ -5,19 +5,19 @@ import java.time.MonthDay;
 import java.util.ArrayList;
 import java.util.List;
 
-// Periodos escolares de RF-01: "2026-1" es de enero a junio y "2026-2" de julio a diciembre
+// Periodos escolares de RF-01: "2026-1" va del 1 de enero al 31 de julio y "2026-2" del 1 de agosto al 31 de diciembre
 public class Periodo {
 
     private static final MonthDay SEMESTER_1_START_FROM = MonthDay.of(1, 1);
     private static final MonthDay SEMESTER_1_START_TO = MonthDay.of(1, 20);
     private static final MonthDay SEMESTER_2_START_FROM = MonthDay.of(8, 1);
     private static final MonthDay SEMESTER_2_START_TO = MonthDay.of(8, 20);
-    private static final MonthDay SEMESTER_1_MID_FROM = MonthDay.of(3, 15);
-    private static final MonthDay SEMESTER_1_MID_TO = MonthDay.of(3, 31);
+    private static final MonthDay SEMESTER_1_MID_FROM = MonthDay.of(4, 1);
+    private static final MonthDay SEMESTER_1_MID_TO = MonthDay.of(4, 15);
     private static final MonthDay SEMESTER_2_MID_FROM = MonthDay.of(10, 1);
     private static final MonthDay SEMESTER_2_MID_TO = MonthDay.of(10, 15);
-    private static final MonthDay SEMESTER_1_END_FROM = MonthDay.of(6, 1);
-    private static final MonthDay SEMESTER_1_END_TO = MonthDay.of(6, 30);
+    private static final MonthDay SEMESTER_1_END_FROM = MonthDay.of(7, 1);
+    private static final MonthDay SEMESTER_1_END_TO = MonthDay.of(7, 31);
     private static final MonthDay SEMESTER_2_END_FROM = MonthDay.of(11, 25);
     private static final MonthDay SEMESTER_2_END_TO = MonthDay.of(12, 20);
 
@@ -52,7 +52,7 @@ public class Periodo {
     }
 
     public static String of(LocalDate date) {
-        if (date.getMonthValue() <= 6) {
+        if (date.getMonthValue() <= 7) {
             return date.getYear() + "-1";
         } else {
             return date.getYear() + "-2";
@@ -73,7 +73,6 @@ public class Periodo {
         return periodo.endsWith("-2") ? periodo.substring(0, 4) + "-1" : (yearOf(periodo) - 1) + "-2";
     }
 
-    // Julio queda entre periodos y no activa recordatorios de inicio, mitad ni cierre.
     public static boolean isPeriodStart(LocalDate date) {
         return inWindow(date, SEMESTER_1_START_FROM, SEMESTER_1_START_TO)
                 || inWindow(date, SEMESTER_2_START_FROM, SEMESTER_2_START_TO);
@@ -115,7 +114,7 @@ public class Periodo {
         if (periodo.endsWith("1")) {
             return LocalDate.of(year, 1, 1);
         } else {
-            return LocalDate.of(year, 7, 1);
+            return LocalDate.of(year, 8, 1);
         }
     }
 
@@ -123,7 +122,7 @@ public class Periodo {
     public static LocalDate endOf(String periodo) {
         int year = yearOf(periodo);
         if (periodo.endsWith("1")) {
-            return LocalDate.of(year, 6, 30);
+            return LocalDate.of(year, 7, 31);
         } else {
             return LocalDate.of(year, 12, 31);
         }

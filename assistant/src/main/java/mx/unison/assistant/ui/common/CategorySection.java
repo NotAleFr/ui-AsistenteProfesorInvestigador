@@ -4,23 +4,23 @@ import java.awt.*;
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 
-// Bloque de una categoría en Plan Académico: barra de color + tabla + acciones
+// Bloque de una categoría en Plan Académico: barra de color + tabla.
+// Las acciones sobre la selección (Editar, Mover, Eliminar) están en la barra compartida de la vista.
 public class CategorySection extends JPanel {
 
     String categoryName;
     DefaultTableModel model;
     JTable table;
 
-    public CategorySection(String categoryName, Color bannerColor, Runnable onEdit, Runnable onDelete) {
+    public CategorySection(String categoryName, Color bannerColor, Runnable onSelectionChanged) {
         this.categoryName = categoryName;
 
-        setLayout(new BorderLayout(0, 8));
+        setLayout(new BorderLayout());
         setOpaque(false);
         setAlignmentX(Component.LEFT_ALIGNMENT);
 
         add(createBanner(categoryName, bannerColor), BorderLayout.NORTH);
-        add(createTableBox(), BorderLayout.CENTER);
-        add(createRowActions(onEdit, onDelete), BorderLayout.SOUTH);
+        add(createTableBox(onSelectionChanged), BorderLayout.CENTER);
     }
 
     private JPanel createBanner(String name, Color color) {
@@ -36,7 +36,7 @@ public class CategorySection extends JPanel {
         return banner;
     }
 
-    private JPanel createTableBox() {
+    private JPanel createTableBox(Runnable onSelectionChanged) {
         // Columnas de RF-03
         String[] columns = { "Título", "Tipo de actividad", "Periodo", "Descripción" };
         model = new DefaultTableModel(columns, 0) {
@@ -48,9 +48,18 @@ public class CategorySection extends JPanel {
 
         table = new JTable(model);
         table.setRowSelectionAllowed(true);
-        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        // Varias filas para "Mover a otro plan" (RF-26)
+        table.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
         table.getTableHeader().setReorderingAllowed(false);
         table.setDefaultRenderer(Object.class, Ui.tooltipCellRenderer());
+        TableCopySupport.install(table);
+        if (onSelectionChanged != null) {
+            table.getSelectionModel().addListSelectionListener(e -> {
+                if (!e.getValueIsAdjusting()) {
+                    onSelectionChanged.run();
+                }
+            });
+        }
 
         JPanel box = new JPanel(new BorderLayout());
         box.setBackground(Color.WHITE);
@@ -60,26 +69,13 @@ public class CategorySection extends JPanel {
         return box;
     }
 
-    private JPanel createRowActions(Runnable onEdit, Runnable onDelete) {
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 2));
-        actions.setOpaque(false);
-
-        JButton editButton = Ui.linkButton("Editar seleccionado", onEdit);
-        JButton deleteButton = Ui.linkButton("Eliminar", onDelete);
-        deleteButton.setForeground(UIManager.getColor("Status.error.foreground"));
-
-        actions.add(editButton);
-        actions.add(deleteButton);
-        return actions;
-    }
-
     // Agrega un registro con las columnas de RF-03
     public void addRow(String title, String type, String period, String description) {
         model.addRow(new Object[] { title, type, period, description });
     }
 
-    public int getSelectedRow() {
-        return table.getSelectedRow();
+    public int[] getSelectedRows() {
+        return table.getSelectedRows();
     }
 
     public DefaultTableModel getModel() {

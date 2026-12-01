@@ -7,10 +7,14 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.Set;
 import mx.unison.assistant.model.Documento;
 import mx.unison.assistant.model.Evidencia;
+import mx.unison.assistant.model.Periodo;
 
 /**
  * Objeto de Acceso a Datos (DAO) para la tabla {@code Evidencia} (RF-02, RF-04, RF-05, RF-06, RF-10, RF-18).
@@ -18,6 +22,19 @@ import mx.unison.assistant.model.Evidencia;
  * {@code Opcion}, {@code Estatus} y {@code Acreditacion}) y adjunta sus documentos.
  */
 public class EvidenciaDAO {
+
+    // Solo los planes activos aparecen en Seguimiento, Alertas y Reportes (RF-08, RF-24)
+    private static final String ACTIVE_PLAN_FILTER = "p.Estado = 'ACTIVO'";
+    private static final String ACTIVE_PLAN_IDS =
+            "SELECT IdPlanAcademico FROM PlanAcademico WHERE Estado = 'ACTIVO'";
+    private static final String DRAFT_PLAN_IDS =
+            "SELECT IdPlanAcademico FROM PlanAcademico WHERE Estado = 'BORRADOR'";
+
+    public static final String MISSING_RECORD_MESSAGE = "El registro ya no existe.";
+    public static final String LOCKED_RECORD_MESSAGE = "El plan ya está dado de alta o archivado: el título, "
+            + "la categoría, el tipo de actividad y el periodo de sus registros ya no se pueden editar.";
+    public static final String INACTIVE_PLAN_TRACKING_MESSAGE = "El plan de este registro ya no está activo. "
+            + "Actualiza la vista e intenta de nuevo.";
 
     private static final String BASE_SELECT =
             "SELECT e.IdEvidencia, e.Titulo, e.Descripcion, e.Anio, e.Periodo, "
@@ -28,7 +45,10 @@ public class EvidenciaDAO {
           + "o.NombreOpcion, o.PuntajeOpcion, "
           + "est.NombreEstatus, "
           + "acr.NombreAcreditacion, "
-          + "p.Activo AS PlanActivo "
+          + "(" + ACTIVE_PLAN_FILTER + ") AS PlanActivo, "
+          + "p.NombrePlan, "
+          + "EXISTS (SELECT 1 FROM TipoAcreditacionPermitida tap "
+          + "WHERE tap.IdTipoEvidencia = e.IdTipoEvidencia) AS AplicaAcreditacion "
           + "FROM Evidencia e "
           + "INNER JOIN PlanAcademico p ON e.IdPlanAcademico = p.IdPlanAcademico "
           + "INNER JOIN TipoEvidencia t ON e.IdTipoEvidencia = t.IdTipoEvidencia "
@@ -36,6 +56,10 @@ public class EvidenciaDAO {
           + "INNER JOIN Categoria c ON t.IdCategoria = c.IdCategoria "
           + "INNER JOIN Estatus est ON e.IdEstatus = est.IdEstatus "
           + "INNER JOIN Acreditacion acr ON e.IdAcreditacion = acr.IdAcreditacion ";
+
+    // Primera acreditación permitida del tipo; 1 (Pendiente) si el tipo no usa acreditación (RF-04)
+    private static final String DEFAULT_ACCREDITATION_OF_TYPE = "COALESCE((SELECT MIN(tap.IdAcreditacion) "
+            + "FROM TipoAcreditacionPermitida tap WHERE tap.IdTipoEvidencia = e.IdTipoEvidencia), 1)";
 
     private final DocumentoDAO documentoDAO = new DocumentoDAO();
 
@@ -62,7 +86,7 @@ public class EvidenciaDAO {
 
     public List<Evidencia> findActive() throws SQLException {
         String sql = BASE_SELECT
-                + "WHERE p.Activo = 1 ORDER BY e.Anio DESC, e.Periodo DESC, e.IdEvidencia DESC";
+                + "WHERE " + ACTIVE_PLAN_FILTER + " ORDER BY e.Anio DESC, e.Periodo DESC, e.IdEvidencia DESC";
         List<Evidencia> list = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql);
@@ -148,31 +172,53 @@ public class EvidenciaDAO {
         return list;
     }
 
-    /**
-     * Obtiene las evidencias entregadas de planes activos para un año calendario (RF-17, RF-18).
-     */
-    public List<Evidencia> findDeliveredByAnio(int anio) throws SQLException {
-        String sql = BASE_SELECT
-                + "WHERE p.Activo = 1 AND est.NombreEstatus = 'Entregado' AND e.Anio = ? "
-                + "ORDER BY c.IdCategoria ASC, e.Periodo ASC, e.IdEvidencia ASC";
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setInt(1, anio);
-            return readEvidencesWithDocuments(conn, ps);
-        }
+    public List<Evidencia> findByYearAndStatuses(int year, Set<String> statuses) throws SQLException {
+        return findActiveByStatuses(year, null, null, statuses);
     }
 
-    /**
-     * Obtiene las evidencias entregadas de planes activos para un periodo escolar (RF-16).
-     */
-    public List<Evidencia> findDeliveredByPeriodo(String periodo) throws SQLException {
-        String sql = BASE_SELECT
-                + "WHERE p.Activo = 1 AND est.NombreEstatus = 'Entregado' AND e.Periodo = ? "
-                + "ORDER BY c.IdCategoria ASC, e.IdEvidencia ASC";
+    public List<Evidencia> findByPlanAndStatuses(String period, Integer planId, Set<String> statuses)
+            throws SQLException {
+        return findActiveByStatuses(null, period, planId, statuses);
+    }
+
+    private List<Evidencia> findActiveByStatuses(Integer year, String period, Integer planId, Set<String> statuses)
+            throws SQLException {
+        if (statuses.isEmpty()) {
+            return List.of();
+        }
+        StringBuilder sql = new StringBuilder(BASE_SELECT).append("WHERE ").append(ACTIVE_PLAN_FILTER);
+        if (year != null) {
+            sql.append(" AND e.Anio = ?");
+        }
+        if (period != null) {
+            sql.append(" AND e.Periodo = ?");
+        }
+        if (planId != null) {
+            sql.append(" AND e.IdPlanAcademico = ?");
+        }
+        sql.append(" AND est.NombreEstatus IN (")
+                .append(String.join(", ", Collections.nCopies(statuses.size(), "?")))
+                .append(") ORDER BY c.IdCategoria ASC, ");
+        if (year != null) {
+            sql.append("e.Periodo ASC, ");
+        }
+        sql.append("e.IdEvidencia ASC");
         try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, periodo);
-            return readEvidencesWithDocuments(conn, ps);
+             PreparedStatement statement = conn.prepareStatement(sql.toString())) {
+            int parameterIndex = 1;
+            if (year != null) {
+                statement.setInt(parameterIndex++, year);
+            }
+            if (period != null) {
+                statement.setString(parameterIndex++, period);
+            }
+            if (planId != null) {
+                statement.setInt(parameterIndex++, planId);
+            }
+            for (String status : statuses) {
+                statement.setString(parameterIndex++, status);
+            }
+            return readEvidencesWithDocuments(conn, statement);
         }
     }
 
@@ -247,50 +293,51 @@ public class EvidenciaDAO {
         return -1;
     }
 
+    /**
+     * Guarda los datos de alta de un registro (RF-05). El {@code UPDATE} solo aplica si el plan dueño sigue
+     * en Borrador, así la revisión y el cambio ocurren en la misma sentencia.
+     *
+     * @throws IllegalArgumentException si el registro ya no existe.
+     * @throws IllegalStateException si su plan ya está activo o archivado.
+     */
     public void updatePlanFields(Evidencia ev) throws SQLException {
         String sql = "UPDATE Evidencia SET Titulo = ?, Descripcion = ?, Anio = ?, Periodo = ?, "
-                   + "IdTipoEvidencia = ?, IdOpcion = ? WHERE IdEvidencia = ?";
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, ev.getTitulo());
-            ps.setString(2, ev.getDescripcion());
-            ps.setInt(3, ev.getAnio());
-            ps.setString(4, ev.getPeriodo());
-            ps.setInt(5, ev.getIdTipoEvidencia());
-            setOpcion(ps, 6, ev.getIdOpcion());
-            ps.setInt(7, ev.getIdEvidencia());
-            ps.executeUpdate();
+                   + "IdTipoEvidencia = ?, IdOpcion = ?, IdAcreditacion = ? "
+                   + "WHERE IdEvidencia = ? AND IdPlanAcademico IN (" + DRAFT_PLAN_IDS + ")";
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            conn.setAutoCommit(false);
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setString(1, ev.getTitulo());
+                ps.setString(2, ev.getDescripcion());
+                ps.setInt(3, ev.getAnio());
+                ps.setString(4, ev.getPeriodo());
+                ps.setInt(5, ev.getIdTipoEvidencia());
+                setOpcion(ps, 6, ev.getIdOpcion());
+                ps.setInt(7, ev.getIdAcreditacion() > 0 ? ev.getIdAcreditacion() : 1);
+                ps.setInt(8, ev.getIdEvidencia());
+                if (ps.executeUpdate() != 1) {
+                    throwRejectedUpdate(conn, ev.getIdEvidencia(), LOCKED_RECORD_MESSAGE);
+                }
+                conn.commit();
+            } catch (SQLException | RuntimeException e) {
+                rollbackQuietly(conn, e);
+                throw e;
+            }
         }
     }
 
-    public Optional<String> findCategoryNameByType(int idTipoEvidencia) throws SQLException {
-        String sql = "SELECT c.NombreCategoria "
-                   + "FROM TipoEvidencia t "
-                   + "INNER JOIN Categoria c ON t.IdCategoria = c.IdCategoria "
-                   + "WHERE t.IdTipoEvidencia = ?";
+    public OptionalInt findCategoryIdByType(int idTipoEvidencia) throws SQLException {
+        String sql = "SELECT IdCategoria FROM TipoEvidencia WHERE IdTipoEvidencia = ?";
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, idTipoEvidencia);
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
-                    return Optional.ofNullable(rs.getString("NombreCategoria"));
+                    return OptionalInt.of(rs.getInt("IdCategoria"));
                 }
             }
         }
-        return Optional.empty();
-    }
-
-    /**
-     * Guarda el seguimiento de una evidencia (Tabla 3). No cambia el plan al que pertenece.
-     * El trigger de SQLite actualiza automáticamente {@code FechaModificacion}.
-     *
-     * @param ev evidencia con los cambios aplicados.
-     * @throws SQLException si ocurre un error SQL.
-     */
-    public void update(Evidencia ev) throws SQLException {
-        try (Connection conn = DatabaseConnection.getConnection()) {
-            update(conn, ev);
-        }
+        return OptionalInt.empty();
     }
 
     /**
@@ -304,7 +351,7 @@ public class EvidenciaDAO {
         try (Connection conn = DatabaseConnection.getConnection()) {
             conn.setAutoCommit(false);
             try {
-                update(conn, ev);
+                updateTrackingOnly(conn, ev);
                 if (documentsToInsert != null) {
                     for (Documento doc : documentsToInsert) {
                         documentoDAO.insert(conn, doc);
@@ -318,50 +365,240 @@ public class EvidenciaDAO {
                     }
                 }
                 conn.commit();
-            } catch (SQLException e) {
-                try {
-                    conn.rollback();
-                } catch (SQLException rollbackError) {
-                    e.addSuppressed(rollbackError);
-                }
+            } catch (SQLException | RuntimeException e) {
+                rollbackQuietly(conn, e);
                 throw e;
             }
         }
     }
 
-    private void update(Connection conn, Evidencia ev) throws SQLException {
-        String sql = "UPDATE Evidencia SET Titulo = ?, Descripcion = ?, Anio = ?, Periodo = ?, "
-                   + "FechaInicio = ?, FechaFinalizacion = ?, IdTipoEvidencia = ?, IdOpcion = ?, IdEstatus = ?, "
-                   + "IdAcreditacion = ? WHERE IdEvidencia = ?";
+    private void rollbackQuietly(Connection conn, Exception cause) {
+        try {
+            conn.rollback();
+        } catch (SQLException rollbackError) {
+            cause.addSuppressed(rollbackError);
+        }
+    }
+
+    // El UPDATE no tocó ninguna fila: distingue un registro borrado de uno cuyo plan cambió de estado
+    private void throwRejectedUpdate(Connection conn, int idEvidencia, String lockedMessage) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM Evidencia WHERE IdEvidencia = ?")) {
+            ps.setInt(1, idEvidencia);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    throw new IllegalArgumentException(MISSING_RECORD_MESSAGE);
+                }
+            }
+        }
+        throw new IllegalStateException(lockedMessage);
+    }
+
+    /**
+     * Guarda solo los campos de seguimiento (Tabla 3, RF-14): fechas, notas, opción, estatus y
+     * acreditación. Título, año, periodo, tipo y plan no cambian. El trigger de SQLite actualiza
+     * {@code FechaModificacion}.
+     *
+     * Solo aplica si el plan dueño sigue activo.
+     *
+     * @param conn conexión de quien llama.
+     * @param ev evidencia con los cambios aplicados.
+     * @throws IllegalArgumentException si el registro ya no existe.
+     * @throws IllegalStateException si su plan ya no está activo.
+     * @throws SQLException si ocurre un error SQL.
+     */
+    public void updateTrackingOnly(Connection conn, Evidencia ev) throws SQLException {
+        String sql = "UPDATE Evidencia SET FechaInicio = ?, FechaFinalizacion = ?, Descripcion = ?, "
+                   + "IdOpcion = ?, IdEstatus = ?, IdAcreditacion = ? "
+                   + "WHERE IdEvidencia = ? AND IdPlanAcademico IN (" + ACTIVE_PLAN_IDS + ")";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, ev.getTitulo());
-            ps.setString(2, ev.getDescripcion());
-            ps.setInt(3, ev.getAnio());
-            ps.setString(4, ev.getPeriodo());
-            ps.setString(5, ev.getFechaInicio());
-            ps.setString(6, ev.getFechaFinalizacion());
-            ps.setInt(7, ev.getIdTipoEvidencia());
-            setOpcion(ps, 8, ev.getIdOpcion());
-            ps.setInt(9, ev.getIdEstatus());
-            ps.setInt(10, ev.getIdAcreditacion());
-            ps.setInt(11, ev.getIdEvidencia());
-            ps.executeUpdate();
+            ps.setString(1, ev.getFechaInicio());
+            ps.setString(2, ev.getFechaFinalizacion());
+            ps.setString(3, ev.getDescripcion());
+            setOpcion(ps, 4, ev.getIdOpcion());
+            ps.setInt(5, ev.getIdEstatus());
+            ps.setInt(6, ev.getIdAcreditacion());
+            ps.setInt(7, ev.getIdEvidencia());
+            if (ps.executeUpdate() != 1) {
+                throwRejectedUpdate(conn, ev.getIdEvidencia(), INACTIVE_PLAN_TRACKING_MESSAGE);
+            }
         }
     }
 
     /**
-     * Elimina una evidencia de la base de datos. Por {@code ON DELETE CASCADE},
-     * SQLite elimina automáticamente sus filas vinculadas en {@code Documento} (RF-06).
+     * Elimina varias evidencias en una sola transacción (RF-06). Sus {@code Documento} se borran
+     * por {@code ON DELETE CASCADE}.
      *
-     * @param idEvidencia identificador de la evidencia a borrar.
+     * @param evidenciaIds registros a borrar; los que ya no existen se ignoran.
+     * @return documentos que tenían los registros borrados; sus archivos se borran después del COMMIT.
+     * @throws SQLException si falla SQLite; en ese caso no se borra ninguno.
+     */
+    public List<Documento> deleteBatch(List<Integer> evidenciaIds) throws SQLException {
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                List<Documento> deletedDocuments = delete(conn, evidenciaIds);
+                conn.commit();
+                return deletedDocuments;
+            } catch (SQLException | RuntimeException e) {
+                conn.rollback();
+                throw e;
+            }
+        }
+    }
+
+    // Lee los documentos y borra las evidencias en la transacción de quien llama
+    List<Documento> delete(Connection conn, List<Integer> evidenciaIds) throws SQLException {
+        List<Documento> deletedDocuments = new ArrayList<>();
+        try (PreparedStatement ps = conn.prepareStatement("DELETE FROM Evidencia WHERE IdEvidencia = ?")) {
+            for (Integer idEvidencia : evidenciaIds) {
+                List<Documento> documents = documentoDAO.findByEvidencia(conn, idEvidencia);
+                ps.setInt(1, idEvidencia);
+                if (ps.executeUpdate() == 1) {
+                    deletedDocuments.addAll(documents);
+                }
+            }
+        }
+        return deletedDocuments;
+    }
+
+    List<Integer> findIdsByPlan(Connection conn, int idPlanAcademico) throws SQLException {
+        List<Integer> ids = new ArrayList<>();
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT IdEvidencia FROM Evidencia WHERE IdPlanAcademico = ? ORDER BY IdEvidencia")) {
+            ps.setInt(1, idPlanAcademico);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    ids.add(rs.getInt(1));
+                }
+            }
+        }
+        return ids;
+    }
+
+    /**
+     * Mueve registros a otro plan en una sola transacción (RF-26). Sus documentos y su seguimiento
+     * no cambian porque solo se actualiza {@code IdPlanAcademico}. Las validaciones se hacen dentro
+     * de la transacción para que nadie cambie los planes mientras tanto.
+     *
+     * @param evidenciaIds registros a mover, sin repetir.
+     * @param targetPlanId plan destino.
+     * @param expectedSourcePlanId plan donde deben estar todos los registros; {@code null} acepta cualquiera.
+     * @throws IllegalArgumentException si el destino no existe, o si algún registro ya no existe,
+     *                                  ya está en el destino o salió del plan esperado.
+     * @throws SQLException si falla SQLite; en ese caso no se mueve ninguno.
+     */
+    public void moveToPlan(List<Integer> evidenciaIds, int targetPlanId, Integer expectedSourcePlanId)
+            throws SQLException {
+        transferRecords(evidenciaIds, targetPlanId, expectedSourcePlanId,
+                "UPDATE Evidencia SET IdPlanAcademico = ? WHERE IdEvidencia = ?");
+    }
+
+    public void copyToPlan(List<Integer> evidenciaIds, int targetPlanId, Integer expectedSourcePlanId)
+            throws SQLException {
+        transferRecords(evidenciaIds, targetPlanId, expectedSourcePlanId,
+                copyBaseRecordsSql("Anio", "Periodo") + " WHERE IdEvidencia = ?");
+    }
+
+    private void transferRecords(List<Integer> evidenciaIds, int targetPlanId, Integer expectedSourcePlanId,
+                                 String sql) throws SQLException {
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            conn.setAutoCommit(false);
+            try (PreparedStatement transfer = conn.prepareStatement(sql)) {
+                requireTargetPlanExists(conn, targetPlanId);
+                for (Integer idEvidencia : evidenciaIds) {
+                    requireTransferableRecord(conn, idEvidencia, targetPlanId, expectedSourcePlanId);
+                    transfer.setInt(1, targetPlanId);
+                    transfer.setInt(2, idEvidencia);
+                    transfer.executeUpdate();
+                }
+                conn.commit();
+            } catch (SQLException | RuntimeException e) {
+                conn.rollback();
+                throw e;
+            }
+        }
+    }
+
+    private void requireTargetPlanExists(Connection conn, int targetPlanId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT 1 FROM PlanAcademico WHERE IdPlanAcademico = ?")) {
+            ps.setInt(1, targetPlanId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    throw new IllegalArgumentException("El plan destino ya no existe.");
+                }
+            }
+        }
+    }
+
+    private void requireTransferableRecord(Connection conn, int idEvidencia, int targetPlanId,
+                                      Integer expectedSourcePlanId) throws SQLException {
+        String sql = "SELECT IdPlanAcademico FROM Evidencia WHERE IdEvidencia = ?";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, idEvidencia);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    throw new IllegalArgumentException("Uno de los registros ya no existe.");
+                }
+                int currentPlanId = rs.getInt("IdPlanAcademico");
+                if (currentPlanId == targetPlanId) {
+                    throw new IllegalArgumentException("Uno de los registros ya está en el plan destino.");
+                }
+                if (expectedSourcePlanId != null && currentPlanId != expectedSourcePlanId) {
+                    throw new IllegalArgumentException("Uno de los registros ya no está en este plan. "
+                            + "Vuelve a abrir el plan e intenta de nuevo.");
+                }
+            }
+        }
+    }
+
+    /**
+     * Copia los registros base de un plan a otro (RF-24, RF-25): título, descripción, periodo y tipo.
+     * Las copias quedan en Pendiente, con la primera acreditación permitida de su tipo (RF-04),
+     * sin opción, sin fechas y sin documentos, para no repetir
+     * {@code Documento.RutaAlmacenamiento}. Se ejecuta en la transacción de quien llama.
+     *
+     * @param conn conexión con la transacción abierta.
+     * @param sourcePlanId plan de origen.
+     * @param targetPlanId plan destino.
+     * @param targetPeriod periodo para todas las copias; {@code null} conserva el de cada registro.
+     * @return número de registros copiados.
      * @throws SQLException si ocurre un error SQL.
      */
-    public void delete(int idEvidencia) throws SQLException {
-        String sql = "DELETE FROM Evidencia WHERE IdEvidencia = ?";
+    public int copyBaseRecords(Connection conn, int sourcePlanId, int targetPlanId, String targetPeriod)
+            throws SQLException {
+        String sql = copyBaseRecordsSql("COALESCE(?, Anio)", "COALESCE(?, Periodo)")
+                + " WHERE IdPlanAcademico = ? ORDER BY IdEvidencia";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            if (targetPeriod != null) {
+                ps.setInt(1, Periodo.yearOf(targetPeriod));
+                ps.setString(2, targetPeriod);
+            } else {
+                ps.setNull(1, Types.INTEGER);
+                ps.setNull(2, Types.VARCHAR);
+            }
+            ps.setInt(3, targetPlanId);
+            ps.setInt(4, sourcePlanId);
+            return ps.executeUpdate();
+        }
+    }
+
+    private static String copyBaseRecordsSql(String yearColumn, String periodColumn) {
+        return "INSERT INTO Evidencia (Titulo, Descripcion, Anio, Periodo, IdTipoEvidencia, IdOpcion, "
+                + "IdEstatus, IdAcreditacion, FechaInicio, FechaFinalizacion, IdPlanAcademico) "
+                + "SELECT Titulo, Descripcion, " + yearColumn + ", " + periodColumn + ", IdTipoEvidencia, NULL, "
+                + "1, " + DEFAULT_ACCREDITATION_OF_TYPE + ", NULL, NULL, ? FROM Evidencia e";
+    }
+
+    /** Cuenta los registros de un plan sin leer sus documentos. */
+    public int countByPlan(int idPlanAcademico) throws SQLException {
+        String sql = "SELECT COUNT(*) FROM Evidencia WHERE IdPlanAcademico = ?";
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setInt(1, idEvidencia);
-            ps.executeUpdate();
+            ps.setInt(1, idPlanAcademico);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
         }
     }
 
@@ -398,6 +635,8 @@ public class EvidenciaDAO {
         ev.setNombreEstatus(rs.getString("NombreEstatus"));
         ev.setNombreAcreditacion(rs.getString("NombreAcreditacion"));
         ev.setPlanActivo(rs.getInt("PlanActivo") == 1);
+        ev.setNombrePlan(rs.getString("NombrePlan"));
+        ev.setAplicaAcreditacion(rs.getInt("AplicaAcreditacion") == 1);
         return ev;
     }
 }

@@ -4,18 +4,23 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.formdev.flatlaf.FlatLaf;
 import com.formdev.flatlaf.FlatLightLaf;
+import java.awt.Component;
+import java.awt.Container;
 import java.awt.GraphicsEnvironment;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
 import java.util.List;
+import javax.swing.JButton;
+import javax.swing.JTable;
 import javax.swing.SwingUtilities;
 import mx.unison.assistant.data.DatabaseConnection;
 import mx.unison.assistant.model.Evidencia;
 import mx.unison.assistant.model.Periodo;
 import mx.unison.assistant.model.PlanAcademico;
 import mx.unison.assistant.service.AppServices;
+import mx.unison.assistant.service.PlanService.DuplicateMode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
@@ -59,28 +64,28 @@ class PlanAcademicoViewTest {
             vista[0].selectPlanById(plan.getIdPlanAcademico());
         });
 
-        // Seguimiento cambia el periodo y el estatus del registro
+        // Seguimiento cambia las notas y el estatus del registro
         Evidencia seguido = services.evidencias.findById(registro.getIdEvidencia()).orElseThrow();
-        seguido.setPeriodo(currentYear + "-1");
+        seguido.setDescripcion("Notas de seguimiento");
         seguido.setIdEstatus(ESTATUS_ENTREGADO);
         services.evidencias.updateTracking(seguido, null, null);
 
         SwingUtilities.invokeAndWait(() -> {
             PlanAcademicoView view = vista[0];
-            assertEquals(currentYear + "-2", registrosMostrados(view).get(0).getPeriodo());
+            assertNotEquals(ESTATUS_ENTREGADO, registrosMostrados(view).get(0).getIdEstatus());
 
             // Al editar se usa el registro recién leído, no la copia de la tabla
             Evidencia recienLeido = view.loadFreshRecord(registro.getIdEvidencia());
-            assertEquals(currentYear + "-1", recienLeido.getPeriodo());
+            assertEquals("Notas de seguimiento", recienLeido.getDescripcion());
             assertEquals(ESTATUS_ENTREGADO, recienLeido.getIdEstatus());
 
             view.reload();
-            assertEquals(currentYear + "-1", registrosMostrados(view).get(0).getPeriodo());
+            assertEquals(ESTATUS_ENTREGADO, registrosMostrados(view).get(0).getIdEstatus());
         });
     }
 
     @Test
-    void testGuardarBorradorSoloSeHabilitaEnPlanesBorrador() throws Exception {
+    void testPieSinGuardarBorradorYEstadosDelPlan() throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         PlanAcademico borrador = services.planes.createPlan("Plan borrador", currentYear, currentYear + "-2");
         PlanAcademico activo = services.planes.createPlan("Plan activo", currentYear, currentYear + "-1");
@@ -90,13 +95,59 @@ class PlanAcademicoViewTest {
             prepararTema();
             PlanAcademicoView view = new PlanAcademicoView(services);
 
+            assertFalse(tieneBotonConTexto(view, "Guardar borrador"));
+
             view.selectPlanById(borrador.getIdPlanAcademico());
-            assertTrue(view.saveDraftButton.isEnabled());
+            assertTrue(view.activatePlanButton.isEnabled());
+            assertTrue(view.deletePlanButton.isEnabled());
             assertEquals("Borrador", view.statusValue.getText());
 
             view.selectPlanById(activo.getIdPlanAcademico());
-            assertFalse(view.saveDraftButton.isEnabled());
             assertFalse(view.activatePlanButton.isEnabled());
+            assertTrue(view.deletePlanButton.isEnabled());
+            assertEquals("Activo", view.statusValue.getText());
+        });
+    }
+
+    @Test
+    void testVersionesActivasSimultaneas() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        PlanAcademico v1 = services.planes.createPlan("Plan base", currentYear, currentYear + "-2");
+        services.planes.activatePlan(v1.getIdPlanAcademico());
+        PlanAcademico v2 = services.planes.duplicatePlan(v1.getIdPlanAcademico(), DuplicateMode.NEW_VERSION,
+                "Plan base (v2)", currentYear, currentYear + "-2");
+
+        PlanAcademicoView[] vista = new PlanAcademicoView[1];
+        SwingUtilities.invokeAndWait(() -> {
+            prepararTema();
+            vista[0] = new PlanAcademicoView(services);
+            PlanAcademicoView view = vista[0];
+            assertTrue(tieneBotonConTexto(view, "Dar de alta plan"));
+            assertTrue(tieneBotonConTexto(view, "Duplicar o versionar"));
+
+            // La versión nueva muestra su origen.
+            view.selectPlanById(v2.getIdPlanAcademico());
+            assertTrue(view.activatePlanButton.isEnabled());
+            assertEquals(currentYear + "-2", view.periodValue.getText());
+            assertEquals(javax.swing.JLabel.class, view.statusValue.getClass());
+            assertEquals("Eliminar Plan", view.deletePlanButton.getText());
+            assertEquals("danger", view.deletePlanButton.getClientProperty("FlatLaf.styleClass"));
+            assertSame(view.activatePlanButton.getParent(), view.deletePlanButton.getParent());
+            var footer = view.activatePlanButton.getParent();
+            assertEquals(java.awt.FlowLayout.LEFT, ((java.awt.FlowLayout) footer.getLayout()).getAlignment());
+            assertArrayEquals(new java.awt.Component[] {view.activatePlanButton, view.deletePlanButton},
+                    footer.getComponents());
+            assertTrue(view.openOriginButton.isVisible());
+        });
+
+        services.planes.activatePlan(v2.getIdPlanAcademico());
+        SwingUtilities.invokeAndWait(() -> {
+            PlanAcademicoView view = vista[0];
+            view.reload();
+            view.selectPlanById(v1.getIdPlanAcademico());
+            assertEquals("Activo", view.statusValue.getText());
+            assertFalse(view.activatePlanButton.isEnabled());
+            view.selectPlanById(v2.getIdPlanAcademico());
             assertEquals("Activo", view.statusValue.getText());
         });
     }
@@ -128,6 +179,64 @@ class PlanAcademicoViewTest {
         });
     }
 
+    @Test
+    void testEditarSoloSePermiteEnPlanBorrador() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        PlanAcademico plan = services.planes.createPlan("Plan bloqueo", currentYear, currentYear + "-2");
+        agregarRegistro(plan);
+
+        PlanAcademicoView[] vista = new PlanAcademicoView[1];
+        SwingUtilities.invokeAndWait(() -> {
+            prepararTema();
+            vista[0] = new PlanAcademicoView(services);
+            PlanAcademicoView view = vista[0];
+            view.selectPlanById(plan.getIdPlanAcademico());
+            seleccionarPrimerRegistro(view);
+            assertTrue(view.editRecordButton.isEnabled());
+            assertNull(view.editRecordButton.getToolTipText());
+        });
+
+        services.planes.activatePlan(plan.getIdPlanAcademico());
+        SwingUtilities.invokeAndWait(() -> {
+            PlanAcademicoView view = vista[0];
+            view.reload();
+            view.selectPlanById(plan.getIdPlanAcademico());
+            seleccionarPrimerRegistro(view);
+            // En un plan activo los datos de alta están bloqueados, pero se puede seguir eliminando
+            assertFalse(view.editRecordButton.isEnabled());
+            assertEquals(PlanAcademicoView.LOCKED_EDIT_TOOLTIP, view.editRecordButton.getToolTipText());
+            assertTrue(view.deleteRecordsButton.isEnabled());
+            assertTrue(view.addRecordButton.isEnabled());
+        });
+    }
+
+    // Selecciona la primera fila de la primera tabla de categoría que tenga registros
+    private void seleccionarPrimerRegistro(PlanAcademicoView view) {
+        for (Component seccion : view.sections.values()) {
+            JTable tabla = buscarTabla((Container) seccion);
+            if (tabla != null && tabla.getRowCount() > 0) {
+                tabla.setRowSelectionInterval(0, 0);
+                return;
+            }
+        }
+        fail("No hay registros para seleccionar");
+    }
+
+    private JTable buscarTabla(Container contenedor) {
+        for (Component hijo : contenedor.getComponents()) {
+            if (hijo instanceof JTable tabla) {
+                return tabla;
+            }
+            if (hijo instanceof Container subcontenedor) {
+                JTable encontrada = buscarTabla(subcontenedor);
+                if (encontrada != null) {
+                    return encontrada;
+                }
+            }
+        }
+        return null;
+    }
+
     private List<Evidencia> registrosMostrados(PlanAcademicoView view) {
         for (List<Evidencia> registros : view.recordsByCategory.values()) {
             if (!registros.isEmpty()) {
@@ -144,6 +253,18 @@ class PlanAcademicoViewTest {
         ev.setIdTipoEvidencia(TIPO_DISENO_PLANES);
         ev.setIdPlanAcademico(plan.getIdPlanAcademico());
         return services.planes.addRecord(ev);
+    }
+
+    private boolean tieneBotonConTexto(Container contenedor, String texto) {
+        for (Component hijo : contenedor.getComponents()) {
+            if (hijo instanceof JButton boton && texto.equals(boton.getText())) {
+                return true;
+            }
+            if (hijo instanceof Container subcontenedor && tieneBotonConTexto(subcontenedor, texto)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void prepararTema() {

@@ -10,6 +10,7 @@ import java.sql.SQLException;
 import java.time.Year;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -17,13 +18,19 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import mx.unison.assistant.data.EvidenciaDAO;
+import mx.unison.assistant.data.PlanAcademicoDAO;
+import mx.unison.assistant.data.UsuarioDAO;
 import mx.unison.assistant.model.ArchivosConcentrado;
+import mx.unison.assistant.model.ConcentradoOptions;
 import mx.unison.assistant.model.Documento;
 import mx.unison.assistant.model.Evidencia;
+import mx.unison.assistant.model.Periodo;
+import mx.unison.assistant.model.PlanAcademico;
 
 /**
- * Coordina la consulta de evidencias entregadas y la exportación de reportes anuales y por periodo.
+ * Coordina la consulta y exportación de evidencias para reportes y concentrados.
  */
 public class ReporteService {
 
@@ -35,13 +42,23 @@ public class ReporteService {
     private static final String TEMP_FILE_SUFFIX = ".tmp";
 
     private final EvidenciaDAO evidenciaDAO;
+    private final PlanAcademicoDAO planAcademicoDAO;
     private final DocumentoService documentoService;
+    private final AuthService auth;
     private final XlsxExporter xlsxExporter = new XlsxExporter();
     private final PdfExporter pdfExporter = new PdfExporter();
     private final ZipExporter zipExporter = new ZipExporter();
 
-    public ReporteService(EvidenciaDAO evidenciaDAO, DocumentoService documentoService) {
+    public ReporteService(EvidenciaDAO evidenciaDAO, PlanAcademicoDAO planAcademicoDAO,
+            DocumentoService documentoService) {
+        this(evidenciaDAO, planAcademicoDAO, documentoService, new AuthService(new UsuarioDAO()));
+    }
+
+    public ReporteService(EvidenciaDAO evidenciaDAO, PlanAcademicoDAO planAcademicoDAO,
+            DocumentoService documentoService, AuthService auth) {
+        this.auth = auth;
         this.evidenciaDAO = evidenciaDAO;
+        this.planAcademicoDAO = planAcademicoDAO;
         this.documentoService = documentoService;
     }
 
@@ -49,17 +66,12 @@ public class ReporteService {
      * Devuelve las evidencias entregadas de planes activos para el año indicado (RF-17).
      */
     public List<Evidencia> getAnnualReport(int year) throws SQLException {
-        return evidenciaDAO.findDeliveredByAnio(year);
+        return getAnnualReport(year, Set.of("Entregado"));
     }
 
-    /**
-     * Devuelve las evidencias entregadas de planes activos para el periodo indicado (RF-16).
-     */
-    public List<Evidencia> getPeriodSummary(String period) throws SQLException {
-        if (period == null || period.isBlank()) {
-            throw new IllegalArgumentException("Selecciona un periodo válido para generar el concentrado.");
-        }
-        return evidenciaDAO.findDeliveredByPeriodo(period.trim());
+    public List<Evidencia> getAnnualReport(int year, Set<String> statuses) throws SQLException {
+        validateStatuses(statuses);
+        return evidenciaDAO.findByYearAndStatuses(year, statuses);
     }
 
     /**
@@ -85,18 +97,7 @@ public class ReporteService {
         Path normalizedFile = normalizeXlsxPath(outputFile);
         checkDestinationCanBeUsed(normalizedFile);
         List<Evidencia> deliveredEvidences = getAnnualReport(year);
-        xlsxExporter.writeAnnualReport(year, deliveredEvidences, normalizedFile);
-        return normalizedFile;
-    }
-
-    /**
-     * Exporta el concentrado de evidencias de un periodo en formato Excel (.xlsx).
-     */
-    public Path exportPeriodSummaryXlsx(String period, Path outputFile) throws SQLException, IOException {
-        Path normalizedFile = normalizeXlsxPath(outputFile);
-        checkDestinationCanBeUsed(normalizedFile);
-        List<Evidencia> deliveredEvidences = getPeriodSummary(period);
-        xlsxExporter.writePeriodSummary(period.trim(), deliveredEvidences, normalizedFile);
+        xlsxExporter.writeAnnualReport(year, auth.getAcademicName(), deliveredEvidences, normalizedFile);
         return normalizedFile;
     }
 
@@ -106,50 +107,171 @@ public class ReporteService {
         checkDestinationCanBeUsed(pdfFile);
         checkDestinationCanBeUsed(zipPathFor(pdfFile));
         List<Evidencia> deliveredEvidences = getAnnualReport(year);
-        return exportConcentrado(PdfExporter.annualReportTexts(year), deliveredEvidences, pdfFile);
+        return exportConcentrado(PdfExporter.annualReportTexts(year, auth.getAcademicName()), deliveredEvidences, pdfFile);
     }
 
-    // Exporta el concentrado de un periodo (RF-16), igual que el anual pero solo con ese periodo.
-    public ArchivosConcentrado exportPeriodSummary(String period, Path chosenPdfFile) throws SQLException, IOException {
-        Path pdfFile = normalizePdfPath(chosenPdfFile).toAbsolutePath().normalize();
-        checkDestinationCanBeUsed(pdfFile);
-        checkDestinationCanBeUsed(zipPathFor(pdfFile));
-        List<Evidencia> deliveredEvidences = getPeriodSummary(period);
-        return exportConcentrado(PdfExporter.periodSummaryTexts(period.trim()), deliveredEvidences, pdfFile);
+    public ArchivosConcentrado exportAnnualReport(int year, Set<String> statuses, Path chosenPdfFile)
+            throws SQLException, IOException {
+        return exportAnnualByStatus(year, statuses, chosenPdfFile, false);
     }
 
-    // Escribe el PDF y el ZIP primero como temporales; si algo falla, los archivos que ya existían no cambian.
+    public ArchivosConcentrado exportAnnualReportXlsx(int year, Set<String> statuses, Path chosenXlsxFile)
+            throws SQLException, IOException {
+        return exportAnnualByStatus(year, statuses, chosenXlsxFile, true);
+    }
+
+    private ArchivosConcentrado exportAnnualByStatus(int year, Set<String> statuses, Path chosenFile, boolean excel)
+            throws SQLException, IOException {
+        List<Evidencia> evidences = getAnnualReport(year, statuses);
+        String subtitle = "Concentrado anual de evidencias del año " + year;
+        StatusSummaryWriter writer = excel
+                ? (title, name, groups, rows, output) -> xlsxExporter.writeAnnualReport(year, name, groups, rows, output)
+                : pdfExporter::writeStatusSummary;
+        return exportByStatus(chosenFile, excel, true, statuses, evidences, subtitle, writer);
+    }
+
+    public ArchivosConcentrado exportPeriodSummary(ConcentradoOptions options, Path chosenPdfFile)
+            throws SQLException, IOException {
+        return exportPeriodSummary(options, chosenPdfFile, false, pdfExporter::writeStatusSummary);
+    }
+
+    public ArchivosConcentrado exportPeriodSummaryXlsx(ConcentradoOptions options, Path chosenXlsxFile)
+            throws SQLException, IOException {
+        return exportPeriodSummary(options, chosenXlsxFile, true, xlsxExporter::writeStatusSummary);
+    }
+
+    private ArchivosConcentrado exportPeriodSummary(
+            ConcentradoOptions options, Path chosenFile, boolean excel, StatusSummaryWriter writer)
+            throws SQLException, IOException {
+        validateSummaryOptions(options);
+        List<Evidencia> evidences = evidenciaDAO.findByPlanAndStatuses(
+                options.period(), options.planId(), options.statuses());
+        return exportByStatus(chosenFile, excel, options.includeAttachmentsZip(), options.statuses(), evidences,
+                summarySubtitle(options, evidences), writer);
+    }
+
+    private ArchivosConcentrado exportByStatus(Path chosenFile, boolean excel, boolean includeAttachmentsZip,
+            Set<String> statuses, List<Evidencia> evidences, String subtitle, StatusSummaryWriter writer)
+            throws SQLException, IOException {
+        ArchivosConcentrado destinations = resolveExportPaths(chosenFile, excel, includeAttachmentsZip);
+        Path documentFile = destinations.getArchivoPrincipal();
+        Path zipFile = destinations.getArchivoZip();
+        checkDestinationCanBeUsed(documentFile);
+        if (zipFile != null) {
+            checkDestinationCanBeUsed(zipFile);
+        }
+
+        Map<String, List<Evidencia>> rowsByStatus = new LinkedHashMap<>();
+        for (String status : ConcentradoOptions.STATUS_ORDER) {
+            if (statuses.contains(status)) {
+                rowsByStatus.put(status, new ArrayList<>());
+            }
+        }
+        for (Evidencia evidence : evidences) {
+            rowsByStatus.get(evidence.getNombreEstatus()).add(evidence);
+        }
+
+        if (!excel) {
+            pdfExporter.checkReportCanBeDrawn(evidences, subtitle);
+        }
+        Map<String, Path> zipEntries = zipFile == null ? Map.of() : collectSummaryAttachments(evidences);
+        String academicName = auth.getAcademicName();
+        return writeExport(documentFile, zipFile, zipEntries,
+                tempFile -> writer.write(subtitle, academicName, rowsByStatus, evidences, tempFile));
+    }
+
+    public ArchivosConcentrado resolveExportPaths(Path chosenFile, boolean excel, boolean includeAttachmentsZip) {
+        Path documentFile = (excel ? normalizeXlsxPath(chosenFile) : normalizePdfPath(chosenFile))
+                .toAbsolutePath().normalize();
+        return new ArchivosConcentrado(documentFile, includeAttachmentsZip ? zipPathFor(documentFile) : null);
+    }
+
+    private static void validateSummaryOptions(ConcentradoOptions options) {
+        if (options == null) {
+            throw new IllegalArgumentException("Elige las opciones del concentrado.");
+        }
+        validateStatuses(options.statuses());
+        if ((options.period() == null && options.planId() == null)
+                || (options.period() != null && !Periodo.isValid(options.period()))
+                || (options.planId() != null && options.planId() <= 0)) {
+            throw new IllegalArgumentException("Selecciona un plan o semestre válido.");
+        }
+    }
+
+    private static void validateStatuses(Set<String> statuses) {
+        if (statuses == null || statuses.isEmpty() || !ConcentradoOptions.STATUS_ORDER.containsAll(statuses)) {
+            throw new IllegalArgumentException("Selecciona al menos un estatus válido.");
+        }
+    }
+
+    public String suggestedSummaryFileName(String scopeName, boolean excel) {
+        return "concentrado_" + ZipExporter.cleanFolderName(scopeName) + (excel ? XLSX_EXTENSION : PDF_EXTENSION);
+    }
+
+    private String summarySubtitle(ConcentradoOptions options, List<Evidencia> evidences) throws SQLException {
+        if (options.planId() == null) {
+            return "Concentrado de evidencias del semestre " + options.period();
+        }
+        String planName = evidences.isEmpty()
+                ? planAcademicoDAO.findById(options.planId()).map(PlanAcademico::getNombrePlan)
+                        .orElseThrow(() -> new IllegalArgumentException("El plan seleccionado ya no existe."))
+                : evidences.getFirst().getNombrePlan();
+        String periodLabel = options.period() == null ? "" : " · Semestre " + options.period();
+        return "Concentrado de evidencias · " + planName + periodLabel;
+    }
+
     private ArchivosConcentrado exportConcentrado(
             PdfExporter.ReportTexts texts, List<Evidencia> deliveredEvidences, Path pdfFile) throws IOException {
-        Path zipFile = zipPathFor(pdfFile);
-        Map<String, Path> zipEntries = collectAttachments(deliveredEvidences);
-        // Antes de crear carpetas o temporales, para no dejar nada en disco si el texto no se puede dibujar
+        Map<String, Path> zipEntries = collectAttachments(deliveredEvidences,
+                evidence -> ZipExporter.cleanFolderName(evidence.getNombreCategoria()));
         pdfExporter.checkReportCanBeDrawn(deliveredEvidences);
+        return writeExport(pdfFile, zipPathFor(pdfFile), zipEntries,
+                tempFile -> pdfExporter.writeReport(texts, deliveredEvidences, tempFile));
+    }
 
-        Path destinationFolder = pdfFile.getParent();
-        Files.createDirectories(destinationFolder);
-        Path tempPdfFile = createTempFileNextTo(pdfFile);
+    private ArchivosConcentrado writeExport(
+            Path documentFile, Path zipFile, Map<String, Path> zipEntries, DocumentWriter writer) throws IOException {
+        Files.createDirectories(documentFile.getParent());
+        Path tempDocumentFile = createTempFileNextTo(documentFile);
         Path tempZipFile = null;
         try {
-            tempZipFile = createTempFileNextTo(zipFile);
-            pdfExporter.writeReport(texts, deliveredEvidences, tempPdfFile);
-            zipExporter.writeZip(zipEntries, tempZipFile);
-            publishBothFiles(tempPdfFile, pdfFile, tempZipFile, zipFile);
+            writer.write(tempDocumentFile);
+            if (zipFile == null) {
+                checkIsNotFolder(documentFile);
+                Files.move(tempDocumentFile, documentFile, StandardCopyOption.REPLACE_EXISTING);
+            } else {
+                tempZipFile = createTempFileNextTo(zipFile);
+                zipExporter.writeZip(zipEntries, tempZipFile);
+                publishBothFiles(tempDocumentFile, documentFile, tempZipFile, zipFile);
+            }
         } finally {
-            Files.deleteIfExists(tempPdfFile);
+            Files.deleteIfExists(tempDocumentFile);
             if (tempZipFile != null) {
                 Files.deleteIfExists(tempZipFile);
             }
         }
-        return new ArchivosConcentrado(pdfFile, zipFile);
+        return new ArchivosConcentrado(documentFile, zipFile);
     }
 
-    // Para reporte.pdf regresa reporte_adjuntos.zip en la misma carpeta
-    public static Path zipPathFor(Path pdfFile) {
-        Path normalizedPdfFile = normalizePdfPath(pdfFile);
-        String pdfFileName = normalizedPdfFile.getFileName().toString();
-        String baseName = pdfFileName.substring(0, pdfFileName.length() - PDF_EXTENSION.length());
-        return normalizedPdfFile.resolveSibling(baseName + ZIP_SUFFIX);
+    @FunctionalInterface
+    private interface DocumentWriter {
+        void write(Path outputFile) throws IOException;
+    }
+
+    @FunctionalInterface
+    private interface StatusSummaryWriter {
+        void write(String subtitle, String academicName, Map<String, List<Evidencia>> rowsByStatus,
+                List<Evidencia> rows, Path outputFile)
+                throws IOException;
+    }
+
+    public static Path zipPathFor(Path documentFile) {
+        Path normalizedFile = documentFile != null && documentFile.getFileName() != null
+                && documentFile.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(XLSX_EXTENSION)
+                ? documentFile : normalizePdfPath(documentFile);
+        String fileName = normalizedFile.getFileName().toString();
+        String baseName = fileName.substring(0, fileName.lastIndexOf('.'));
+        return normalizedFile.resolveSibling(baseName + ZIP_SUFFIX);
     }
 
     public static Path normalizePdfPath(Path outputFile) {
@@ -179,12 +301,25 @@ public class ReporteService {
         }
     }
 
-    // Arma las entradas del ZIP: Categoría/Id - Título/archivo. Falla si falta algún adjunto (CU-08).
-    private Map<String, Path> collectAttachments(List<Evidencia> deliveredEvidences) throws IOException {
+    private Map<String, Path> collectSummaryAttachments(List<Evidencia> evidences) throws IOException {
+        Map<Integer, String> foldersByPlanId = new HashMap<>();
+        Set<String> usedFolderNames = new HashSet<>();
+        return collectAttachments(evidences, evidence -> {
+            String planFolder = foldersByPlanId.computeIfAbsent(evidence.getIdPlanAcademico(),
+                    planId -> ZipExporter.uniqueFolderName(evidence.getNombrePlan(), usedFolderNames));
+            return planFolder + "/" + ZipExporter.cleanFolderName(evidence.getNombreEstatus());
+        });
+    }
+
+    private Map<String, Path> collectAttachments(List<Evidencia> evidences, Function<Evidencia, String> folderPrefix)
+            throws IOException {
         Map<String, Path> zipEntries = new LinkedHashMap<>();
         Set<String> usedEntryNames = new HashSet<>();
-        for (Evidencia evidence : deliveredEvidences) {
-            String evidenceFolder = ZipExporter.cleanFolderName(evidence.getNombreCategoria()) + "/"
+        for (Evidencia evidence : evidences) {
+            if (evidence.getDocumentos().isEmpty()) {
+                continue;
+            }
+            String evidenceFolder = folderPrefix.apply(evidence) + "/"
                     + ZipExporter.cleanFolderName(evidence.getIdEvidencia() + " - " + evidence.getTitulo());
             for (Documento document : evidence.getDocumentos()) {
                 Path attachmentFile = findAttachmentFile(evidence, document);
@@ -222,12 +357,13 @@ public class ReporteService {
 
     // Mueve los temporales a su lugar. Si el segundo falla, regresa el primero como estaba.
     // Los movimientos no reemplazan: si otro programa crea el archivo a medio camino, se cancela.
-    private void publishBothFiles(Path tempPdfFile, Path pdfFile, Path tempZipFile, Path zipFile) throws IOException {
-        Path pdfBackup = moveExistingToBackup(pdfFile);
+    private void publishBothFiles(Path tempDocumentFile, Path documentFile, Path tempZipFile, Path zipFile)
+            throws IOException {
+        Path documentBackup = moveExistingToBackup(documentFile);
         try {
-            Files.move(tempPdfFile, pdfFile);
+            Files.move(tempDocumentFile, documentFile);
         } catch (IOException | RuntimeException e) {
-            restoreBackup(pdfBackup, pdfFile, e);
+            restoreBackup(documentBackup, documentFile, e);
             throw e;
         }
 
@@ -235,18 +371,18 @@ public class ReporteService {
         try {
             zipBackup = moveExistingToBackup(zipFile);
         } catch (IOException | RuntimeException e) {
-            undoPublishedFile(pdfFile, pdfBackup, e);
+            undoPublishedFile(documentFile, documentBackup, e);
             throw e;
         }
         try {
             Files.move(tempZipFile, zipFile);
         } catch (IOException | RuntimeException e) {
             restoreBackup(zipBackup, zipFile, e);
-            undoPublishedFile(pdfFile, pdfBackup, e);
+            undoPublishedFile(documentFile, documentBackup, e);
             throw e;
         }
 
-        deleteBackup(pdfBackup);
+        deleteBackup(documentBackup);
         deleteBackup(zipBackup);
     }
 
@@ -302,6 +438,28 @@ public class ReporteService {
             // El reporte ya quedó guardado; un respaldo que no se pudo borrar no cambia el resultado
             e.printStackTrace();
         }
+    }
+
+    /** Texto usado cuando el tipo de actividad no tiene acreditaciones permitidas (RF-27). */
+    public static final String NOT_APPLICABLE_ACCREDITATION = "N/A";
+
+    /**
+     * Acreditación que se muestra en reportes: "N/A" si el tipo no usa acreditación (RF-18, RF-27),
+     * también para registros guardados antes de configurar las reglas.
+     */
+    public String accreditationLabel(Evidencia evidence) {
+        return accreditationText(evidence);
+    }
+
+    static String accreditationText(Evidencia evidence) {
+        if (!evidence.isAplicaAcreditacion()) {
+            return NOT_APPLICABLE_ACCREDITATION;
+        }
+        String accreditationName = evidence.getNombreAcreditacion();
+        if (accreditationName == null || accreditationName.isBlank()) {
+            return "Sin acreditación";
+        }
+        return accreditationName;
     }
 
     /**

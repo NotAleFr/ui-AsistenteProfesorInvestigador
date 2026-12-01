@@ -17,53 +17,50 @@ import javax.swing.filechooser.FileNameExtensionFilter;
 import mx.unison.assistant.model.*;
 import mx.unison.assistant.service.AppServices;
 import mx.unison.assistant.ui.common.DialogBar;
-import mx.unison.assistant.ui.common.InfoBox;
+import mx.unison.assistant.ui.common.TableCopySupport;
 import mx.unison.assistant.ui.common.Ui;
 
-// Seguimiento de una evidencia con los campos de RF-04 y de la Tabla 3 de RF-13
+// Edición del seguimiento de una evidencia (RF-13).
 public class SeguimientoDialog extends JDialog {
 
     private static final int NONE_OPTION_ID = 0;
+    private static final String EMPTY_VALUE = "—";
 
     final AppServices services;
 
-    JTextField titleField = new JTextField();
-    JComboBox<String> periodCombo = new JComboBox<>();
-    JComboBox<Estatus> statusCombo = new JComboBox<>();
-    JComboBox<Categoria> categoryCombo = new JComboBox<>();
-    JComboBox<Acreditacion> accreditationCombo = new JComboBox<>();
-    JComboBox<TipoEvidencia> typeCombo = new JComboBox<>();
-    JComboBox<Opcion> optionCombo = new JComboBox<>();
+    // Datos de alta: se pueden seleccionar y copiar, pero no editar
+    JTextField titleField = readOnlyField();
+    JTextField periodField = readOnlyField();
+    JTextField categoryField = readOnlyField();
+    JTextField typeField = readOnlyField();
     JTextField startDateField = new JTextField();
     JTextField dueDateField = new JTextField();
 
+    // Campos editables
+    JComboBox<Estatus> statusCombo = new JComboBox<>();
+    JComboBox<Acreditacion> accreditationCombo = new JComboBox<>();
+    // Se oculta si el tipo de actividad no usa acreditación
+    JPanel accreditationField;
+    JComboBox<Opcion> optionCombo = new JComboBox<>();
+
     JPanel documentsPanel = new JPanel();
     JTextArea notesArea = new JTextArea(4, 24);
-    InfoBox infoBox = new InfoBox("Definición y acreditación (PEDPD)");
+    JTextArea definitionArea = infoTextArea();
+    JTextArea accreditationInfoArea = infoTextArea();
 
     Evidencia sourceEvidence;
     List<Documento> existingDocuments = new ArrayList<>();
     List<File> newFiles = new ArrayList<>();
     List<Documento> removedDocuments = new ArrayList<>();
     boolean saved = false;
-    boolean populating = false;
 
     public SeguimientoDialog(Window owner, AppServices services) {
         super(owner, "Seguimiento de evidencia", ModalityType.APPLICATION_MODAL);
 
         this.services = services;
-        for (String period : Periodo.recentPeriods()) {
-            periodCombo.addItem(period);
-        }
         try {
             for (Estatus st : services.catalogo.getStatuses()) {
                 statusCombo.addItem(st);
-            }
-            for (Categoria cat : services.catalogo.getCategories()) {
-                categoryCombo.addItem(cat);
-            }
-            for (Acreditacion acc : services.catalogo.getAccreditations()) {
-                accreditationCombo.addItem(acc);
             }
         } catch (SQLException e) {
             e.printStackTrace();
@@ -75,96 +72,194 @@ public class SeguimientoDialog extends JDialog {
         setMinimumSize(new Dimension(880, 560));
         setLocationRelativeTo(owner);
 
-        // La categoría recarga los tipos. El tipo recarga las opciones y el cuadro PEDPD (RF-04, RF-13)
-        categoryCombo.addActionListener(e -> {
-            if (!populating) {
-                loadTypes();
-            }
-        });
-        typeCombo.addActionListener(e -> {
-            if (!populating) {
-                onTypeChanged();
-            }
-        });
-        loadTypes();
+        installCopySupport();
 
         add(DialogBar.header("Seguimiento de evidencia", () -> dispose()), BorderLayout.NORTH);
         add(createBody(), BorderLayout.CENTER);
-        add(DialogBar.footer(
-            FlowLayout.LEFT,
-            Ui.primaryButton("+  Guardar seguimiento", () -> onSave()),
-            Ui.secondaryButton("Adjuntar archivo", () -> onAttachDocuments())
-        ), BorderLayout.SOUTH);
+        add(createFooter(), BorderLayout.SOUTH);
 
         refreshDocumentsList();
     }
 
+    private void installCopySupport() {
+        TableCopySupport.makeCopyable(titleField);
+        TableCopySupport.makeCopyable(periodField);
+        TableCopySupport.makeCopyable(categoryField);
+        TableCopySupport.makeCopyable(typeField);
+        TableCopySupport.makeCopyable(definitionArea);
+        TableCopySupport.makeCopyable(accreditationInfoArea);
+        TableCopySupport.install(statusCombo);
+        TableCopySupport.install(accreditationCombo);
+        TableCopySupport.install(optionCombo);
+    }
+
+    private static JTextField readOnlyField() {
+        JTextField field = new JTextField();
+        field.setEditable(false);
+        field.setOpaque(false);
+        field.setBorder(BorderFactory.createEmptyBorder());
+        return field;
+    }
+
+    private static JTextArea infoTextArea() {
+        JTextArea area = new JTextArea();
+        area.setEditable(false);
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+        area.setOpaque(false);
+        area.setBorder(BorderFactory.createEmptyBorder());
+        return area;
+    }
+
     private JPanel createBody() {
-        JPanel body = new JPanel(new BorderLayout(0, 16));
+        JPanel body = new JPanel(new BorderLayout(0, 14));
         body.setBackground(Color.WHITE);
         body.setBorder(BorderFactory.createEmptyBorder(4, 24, 16, 24));
 
-        // Tres filas arriba para que los combos largos no se corten
-        JPanel topFields = new JPanel(new GridLayout(3, 1, 0, 10));
-        topFields.setOpaque(false);
+        // Fila de arriba: título y periodo (solo lectura) y las dos fechas editables
+        JPanel topRow = new JPanel(new GridBagLayout());
+        topRow.setOpaque(false);
+        addCell(topRow, Ui.field("Título", titleField), 0, 2.0);
+        addCell(topRow, Ui.field("Periodo", periodField), 1, 1.0);
+        addCell(topRow, Ui.field("Fecha de inicio", startDateField), 2, 1.0);
+        addCell(topRow, Ui.field("Fecha límite", dueDateField), 3, 1.0);
 
-        JPanel row1 = new JPanel(new GridLayout(1, 4, 12, 0));
-        row1.setOpaque(false);
-        row1.add(Ui.field("Título", titleField));
-        row1.add(Ui.field("Periodo", periodCombo));
-        row1.add(Ui.field("Estatus", statusCombo));
-        row1.add(Ui.field("Categoría", categoryCombo));
+        JPanel content = new JPanel(new BorderLayout(16, 0));
+        content.setOpaque(false);
+        content.add(createLeftArea(), BorderLayout.CENTER);
+        content.add(createTypeInfoPanel(), BorderLayout.EAST);
 
-        JPanel row2 = new JPanel(new GridLayout(1, 2, 12, 0));
-        row2.setOpaque(false);
-        row2.add(Ui.field("Tipo de Actividad", typeCombo));
-        row2.add(Ui.field("Opción", optionCombo));
-
-        JPanel row3 = new JPanel(new GridLayout(1, 3, 12, 0));
-        row3.setOpaque(false);
-        row3.add(Ui.field("Acreditación", accreditationCombo));
-        row3.add(Ui.field("Fecha de inicio", startDateField));
-        row3.add(Ui.field("Fecha de finalización", dueDateField));
-
-        topFields.add(row1);
-        topFields.add(row2);
-        topFields.add(row3);
-
-        // Dos columnas abajo: documentos + notas a la izquierda, acreditación PEDPD a la derecha
-        JPanel leftColumn = new JPanel(new GridLayout(2, 1, 0, 12));
-        leftColumn.setOpaque(false);
-        leftColumn.add(createDocumentsBox());
-        leftColumn.add(Ui.noteBox("Descripción / Notas adicionales", notesArea));
-
-        JPanel columns = new JPanel(new GridLayout(1, 2, 16, 0));
-        columns.setOpaque(false);
-        columns.add(leftColumn);
-        columns.add(infoBox);
-
-        body.add(topFields, BorderLayout.NORTH);
-        body.add(columns, BorderLayout.CENTER);
+        body.add(topRow, BorderLayout.NORTH);
+        body.add(content, BorderLayout.CENTER);
         return body;
     }
 
+    // Columnas en una fila; weight indica qué tanto crece cada una
+    private static void addCell(JPanel row, JComponent component, int column, double weight) {
+        GridBagConstraints constraints = new GridBagConstraints();
+        constraints.gridx = column;
+        constraints.gridy = 0;
+        constraints.weightx = weight;
+        constraints.fill = GridBagConstraints.HORIZONTAL;
+        constraints.anchor = GridBagConstraints.NORTHWEST;
+        if (column > 0) {
+            constraints.insets = new Insets(0, 12, 0, 0);
+        }
+        row.add(component, constraints);
+    }
+
+    private JPanel createLeftArea() {
+        JPanel registrationRow = new JPanel(new GridLayout(1, 2, 12, 0));
+        registrationRow.setOpaque(false);
+        registrationRow.add(Ui.field("Categoría", categoryField));
+        registrationRow.add(Ui.field("Tipo de actividad", typeField));
+
+        JLabel editableTitle = new JLabel("Campos editables");
+        editableTitle.putClientProperty("FlatLaf.style", "font: semibold +1");
+
+        accreditationField = Ui.field("Acreditación", accreditationCombo);
+        JPanel editableRow = new JPanel(new GridBagLayout());
+        editableRow.setOpaque(false);
+        addCell(editableRow, Ui.field("Estatus", statusCombo), 0, 1.0);
+        addCell(editableRow, accreditationField, 1, 1.0);
+        addCell(editableRow, Ui.field("Opción", optionCombo), 2, 2.0);
+
+        JPanel north = new JPanel();
+        north.setLayout(new BoxLayout(north, BoxLayout.Y_AXIS));
+        north.setOpaque(false);
+        addStacked(north, registrationRow);
+        north.add(Box.createVerticalStrut(12));
+        addStacked(north, new JSeparator());
+        north.add(Box.createVerticalStrut(12));
+        addStacked(north, editableTitle);
+        north.add(Box.createVerticalStrut(8));
+        addStacked(north, editableRow);
+
+        JPanel bottom = new JPanel(new GridLayout(1, 2, 16, 0));
+        bottom.setOpaque(false);
+        bottom.add(createDocumentsBox());
+        bottom.add(Ui.noteBox("Notas adicionales de la evidencia", notesArea));
+
+        JPanel leftArea = new JPanel(new BorderLayout(0, 14));
+        leftArea.setOpaque(false);
+        leftArea.add(north, BorderLayout.NORTH);
+        leftArea.add(bottom, BorderLayout.CENTER);
+        return leftArea;
+    }
+
+    private static void addStacked(JPanel stack, JComponent component) {
+        component.setAlignmentX(Component.LEFT_ALIGNMENT);
+        component.setMaximumSize(new Dimension(Integer.MAX_VALUE, component.getPreferredSize().height));
+        stack.add(component);
+    }
+
+    // Cuadro gris de la derecha con la definición y la acreditación del catálogo PEDPD
+    private JPanel createTypeInfoPanel() {
+        JPanel panel = new JPanel();
+        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+        panel.setBackground(UIManager.getColor("Panel.subtleBackground"));
+        panel.setBorder(BorderFactory.createCompoundBorder(
+            Ui.lineBorder(),
+            BorderFactory.createEmptyBorder(12, 14, 12, 14)
+        ));
+
+        JLabel definitionTitle = new JLabel("Definición");
+        definitionTitle.putClientProperty("FlatLaf.style", "font: semibold +1");
+        JLabel accreditationTitle = new JLabel("Acreditación");
+        accreditationTitle.putClientProperty("FlatLaf.style", "font: semibold +1");
+
+        definitionTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
+        definitionArea.setAlignmentX(Component.LEFT_ALIGNMENT);
+        accreditationTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
+        accreditationInfoArea.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        panel.add(definitionTitle);
+        panel.add(Box.createVerticalStrut(6));
+        panel.add(definitionArea);
+        panel.add(Box.createVerticalStrut(12));
+        panel.add(accreditationTitle);
+        panel.add(Box.createVerticalStrut(6));
+        panel.add(accreditationInfoArea);
+
+        JPanel wrapper = new JPanel(new BorderLayout());
+        wrapper.setBackground(UIManager.getColor("Panel.subtleBackground"));
+        wrapper.add(panel, BorderLayout.NORTH);
+
+        JScrollPane scroll = new JScrollPane(wrapper);
+        scroll.setBorder(null);
+        scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.setPreferredSize(new Dimension(320, 0));
+
+        JPanel box = new JPanel(new BorderLayout());
+        box.setOpaque(false);
+        box.add(scroll, BorderLayout.CENTER);
+        return box;
+    }
+
+    private JPanel createFooter() {
+        return DialogBar.footer(
+            FlowLayout.LEFT,
+            Ui.primaryButton("+ Guardar seguimiento", () -> onSave())
+        );
+    }
+
     private JPanel createDocumentsBox() {
-        JPanel box = new JPanel(new BorderLayout(0, 6));
+        JPanel box = new JPanel(new BorderLayout(0, 8));
         box.setOpaque(false);
 
-        JLabel title = new JLabel("Documentos adjuntos");
-        title.putClientProperty("FlatLaf.style", "font: semibold, size: 13");
+        JButton attachButton = Ui.secondaryButton("Adjuntar documentos", () -> onAttachDocuments());
 
         documentsPanel.setLayout(new BoxLayout(documentsPanel, BoxLayout.Y_AXIS));
         documentsPanel.setBackground(Color.WHITE);
-        documentsPanel.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
 
         JPanel wrapper = new JPanel(new BorderLayout());
         wrapper.setBackground(Color.WHITE);
         wrapper.add(documentsPanel, BorderLayout.NORTH);
 
         JScrollPane scroll = new JScrollPane(wrapper);
-        scroll.setBorder(Ui.lineBorder());
+        scroll.setBorder(null);
 
-        box.add(title, BorderLayout.NORTH);
+        box.add(attachButton, BorderLayout.NORTH);
         box.add(scroll, BorderLayout.CENTER);
         return box;
     }
@@ -209,6 +304,7 @@ public class SeguimientoDialog extends JDialog {
         pill.setBackground(UIManager.getColor("Note.background"));
         pill.setBorder(BorderFactory.createEmptyBorder(6, 10, 6, 6));
         pill.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
+        pill.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JLabel nameLabel = new JLabel(docName);
         nameLabel.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
@@ -230,7 +326,8 @@ public class SeguimientoDialog extends JDialog {
             }
         });
 
-        JButton removeButton = Ui.button("X", "pillClose", onRemove);
+        JButton removeButton = Ui.button("×", "pillClose", onRemove);
+        removeButton.setToolTipText("Quitar archivo");
 
         pill.add(nameLabel, BorderLayout.CENTER);
         pill.add(removeButton, BorderLayout.EAST);
@@ -258,17 +355,17 @@ public class SeguimientoDialog extends JDialog {
     }
 
     private void onSave() {
-        if (titleField.getText().trim().isEmpty()) {
-            Ui.info(this, "Aviso", "El título de la evidencia es obligatorio.");
-            return;
-        }
-        if (typeCombo.getSelectedItem() == null) {
-            Ui.info(this, "Aviso", "Selecciona un tipo de actividad.");
+        if (statusCombo.getSelectedItem() == null) {
+            Ui.info(this, "Aviso", "Selecciona el estatus.");
             return;
         }
         // La opción solo es obligatoria si el tipo tiene opciones (Apéndice B)
         if (optionCombo.getItemCount() > 0 && optionCombo.getSelectedItem() == null) {
             Ui.info(this, "Aviso", "Selecciona una opción para este tipo de actividad.");
+            return;
+        }
+        if (accreditationField.isVisible() && accreditationCombo.getSelectedItem() == null) {
+            Ui.info(this, "Aviso", "Selecciona una acreditación válida para este tipo de actividad.");
             return;
         }
         String startDateIso;
@@ -277,7 +374,7 @@ public class SeguimientoDialog extends JDialog {
             startDateIso = Fechas.toIso(startDateField.getText());
             dueDateIso = Fechas.toIso(dueDateField.getText());
             if (startDateIso != null && dueDateIso != null && dueDateIso.compareTo(startDateIso) < 0) {
-                Ui.info(this, "Aviso", "La fecha de finalización no puede ser anterior a la fecha de inicio.");
+                Ui.info(this, "Aviso", "La fecha límite no puede ser anterior a la fecha de inicio.");
                 return;
             }
         } catch (IllegalArgumentException e) {
@@ -291,7 +388,7 @@ public class SeguimientoDialog extends JDialog {
         List<String> undeletedFileNames;
         try {
             undeletedFileNames = services.evidencias.updateTracking(updatedEvidence, newFiles, removedDocuments);
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException | IllegalStateException e) {
             JOptionPane.showMessageDialog(this, e.getMessage(), "Aviso", JOptionPane.WARNING_MESSAGE);
             return;
         } catch (IOException e) {
@@ -318,7 +415,7 @@ public class SeguimientoDialog extends JDialog {
     }
 
     static String undeletedFilesMessage(List<String> undeletedFileNames) {
-        return "Se guardó el seguimiento, pero no se pudieron borrar del disco estos archivo(s): "
+        return "Se guardó el seguimiento. Adjuntos pendientes de borrar: "
                 + String.join(", ", undeletedFileNames)
                 + ". Ciérralos si están abiertos en otro programa y bórralos de la carpeta de adjuntos si ya no los necesitas.";
     }
@@ -385,145 +482,118 @@ public class SeguimientoDialog extends JDialog {
         }
     }
 
-    // Recarga los tipos de actividad de la categoría seleccionada
-    private void loadTypes() {
-        Categoria category = (Categoria) categoryCombo.getSelectedItem();
-        boolean wasPopulating = populating;
-        populating = true;
-        try {
-            typeCombo.removeAllItems();
-            if (category != null) {
-                try {
-                    for (TipoEvidencia type : services.catalogo.getTypes(category.getIdCategoria())) {
-                        typeCombo.addItem(type);
-                    }
-                } catch (SQLException e) {
-                    e.printStackTrace();
-                    JOptionPane.showMessageDialog(this, "No se pudieron cargar los tipos de actividad.", "Error", JOptionPane.ERROR_MESSAGE);
-                }
-            }
-        } finally {
-            populating = wasPopulating;
-        }
-        if (!populating) {
-            onTypeChanged();
-        }
-    }
-
-    // Recarga las opciones del tipo y el cuadro PEDPD. Si el tipo no tiene opciones, el combo se desactiva
-    private void onTypeChanged() {
-        TipoEvidencia type = (TipoEvidencia) typeCombo.getSelectedItem();
+    // Carga las opciones, acreditaciones y definición del tipo guardado.
+    private void loadTypeDetails(Evidencia ev) {
         optionCombo.removeAllItems();
-        if (type == null) {
-            optionCombo.setEnabled(false);
-            infoBox.setText("");
-            return;
-        }
+        accreditationCombo.removeAllItems();
+        definitionArea.setText("");
+        accreditationInfoArea.setText("");
+        typeField.setText(textOrEmpty(ev.getNombreTipoEvidencia()));
 
         try {
-            for (Opcion opt : services.catalogo.getOptions(type.getIdTipoEvidencia())) {
+            for (Opcion opt : services.catalogo.getOptions(ev.getIdTipoEvidencia())) {
                 optionCombo.addItem(opt);
+            }
+            for (Acreditacion acc : services.catalogo.findAllowedAccreditations(ev.getIdTipoEvidencia())) {
+                accreditationCombo.addItem(acc);
+            }
+            for (TipoEvidencia type : services.catalogo.getAllTypes()) {
+                if (type.getIdTipoEvidencia() == ev.getIdTipoEvidencia()) {
+                    typeField.setText(type.getClaveTipoEvidencia() + " " + type.getNombreTipoEvidencia());
+                    definitionArea.setText(textOrDash(type.getDefinicionTipoEvidencia()));
+                    accreditationInfoArea.setText(textOrDash(type.getContenidoAcreditacion()));
+                }
             }
         } catch (SQLException e) {
             e.printStackTrace();
-            JOptionPane.showMessageDialog(this, "No se pudieron cargar las opciones del tipo de actividad.", "Error", JOptionPane.ERROR_MESSAGE);
+            JOptionPane.showMessageDialog(this, "No se pudo cargar el catálogo del tipo de actividad.", "Error", JOptionPane.ERROR_MESSAGE);
         }
 
         optionCombo.setEnabled(optionCombo.getItemCount() > 0);
-        if (!populating && optionCombo.getItemCount() > 0) {
-            optionCombo.setSelectedIndex(0);
+        // Si el tipo no tiene acreditaciones válidas, el campo no aplica y se oculta
+        accreditationField.setVisible(accreditationCombo.getItemCount() > 0);
+        typeField.setToolTipText(typeField.getText());
+        typeField.setCaretPosition(0);
+    }
+
+    private static String textOrEmpty(String text) {
+        if (text == null) {
+            return "";
         }
-        infoBox.setText(Ui.typeInfoText(type.getDefinicionTipoEvidencia(), type.getContenidoAcreditacion()));
+        return text;
+    }
+
+    private static String textOrDash(String text) {
+        if (text == null || text.isBlank()) {
+            return EMPTY_VALUE;
+        }
+        return text.trim();
+    }
+
+    // Pone el texto en un campo de solo lectura y deja ver el inicio aunque sea largo
+    private static void showReadOnly(JTextField field, String text) {
+        field.setText(textOrEmpty(text));
+        field.setToolTipText(field.getText());
+        field.setCaretPosition(0);
     }
 
     public void fill(Evidencia ev) {
         this.sourceEvidence = ev;
-        populating = true;
-        try {
-            titleField.setText(ev.getTitulo() != null ? ev.getTitulo() : "");
 
-            String period = ev.getPeriodo();
-            if (period != null && !period.isBlank()) {
-                boolean foundPeriod = false;
-                for (int i = 0; i < periodCombo.getItemCount(); i++) {
-                    if (period.equals(periodCombo.getItemAt(i))) {
-                        periodCombo.setSelectedIndex(i);
-                        foundPeriod = true;
-                        break;
-                    }
-                }
-                if (!foundPeriod) {
-                    periodCombo.addItem(period);
-                    periodCombo.setSelectedItem(period);
-                }
+        showReadOnly(titleField, ev.getTitulo());
+        showReadOnly(periodField, ev.getPeriodo());
+        showReadOnly(categoryField, ev.getNombreCategoria());
+
+        for (int i = 0; i < statusCombo.getItemCount(); i++) {
+            if (statusCombo.getItemAt(i).getIdEstatus() == ev.getIdEstatus()) {
+                statusCombo.setSelectedIndex(i);
+                break;
             }
-
-            for (int i = 0; i < statusCombo.getItemCount(); i++) {
-                if (statusCombo.getItemAt(i).getIdEstatus() == ev.getIdEstatus()) {
-                    statusCombo.setSelectedIndex(i);
-                    break;
-                }
-            }
-
-            // Primero la categoría, que recarga los tipos. Luego el tipo, que recarga las opciones. Al final la opción
-            for (int i = 0; i < categoryCombo.getItemCount(); i++) {
-                if (categoryCombo.getItemAt(i).getIdCategoria() == ev.getIdCategoria()) {
-                    categoryCombo.setSelectedIndex(i);
-                    break;
-                }
-            }
-
-            loadTypes();
-            for (int i = 0; i < typeCombo.getItemCount(); i++) {
-                if (typeCombo.getItemAt(i).getIdTipoEvidencia() == ev.getIdTipoEvidencia()) {
-                    typeCombo.setSelectedIndex(i);
-                    break;
-                }
-            }
-
-            onTypeChanged();
-            if (ev.getIdOpcion() > 0 && optionCombo.getItemCount() > 0) {
-                for (int i = 0; i < optionCombo.getItemCount(); i++) {
-                    if (optionCombo.getItemAt(i).getIdOpcion() == ev.getIdOpcion()) {
-                        optionCombo.setSelectedIndex(i);
-                        break;
-                    }
-                }
-            } else if (optionCombo.getItemCount() > 0) {
-                optionCombo.setSelectedIndex(0);
-            }
-
-            for (int i = 0; i < accreditationCombo.getItemCount(); i++) {
-                if (accreditationCombo.getItemAt(i).getIdAcreditacion() == ev.getIdAcreditacion()) {
-                    accreditationCombo.setSelectedIndex(i);
-                    break;
-                }
-            }
-
-            // Valores por defecto de la Tabla 3 (RF-14): el inicio es hoy y
-            // el fin es el último día del periodo escolar actual. Si ya había un fin pasado sin inicio,
-            // el inicio queda vacío para no bloquear el guardado.
-            startDateField.setText(defaultStartDateText(ev.getFechaInicio(), ev.getFechaFinalizacion(), LocalDate.now()));
-
-            String dueScreen;
-            if (ev.getFechaFinalizacion() != null && !ev.getFechaFinalizacion().isBlank()) {
-                dueScreen = Fechas.toScreen(ev.getFechaFinalizacion());
-            } else {
-                dueScreen = Fechas.toScreen(Periodo.endOf(Periodo.current()));
-            }
-            dueDateField.setText(dueScreen);
-            notesArea.setText(ev.getDescripcion() != null ? ev.getDescripcion() : "");
-
-            existingDocuments.clear();
-            newFiles.clear();
-            removedDocuments.clear();
-            if (ev.getDocumentos() != null) {
-                existingDocuments.addAll(ev.getDocumentos());
-            }
-            refreshDocumentsList();
-        } finally {
-            populating = false;
         }
+
+        loadTypeDetails(ev);
+        if (ev.getIdOpcion() > 0 && optionCombo.getItemCount() > 0) {
+            for (int i = 0; i < optionCombo.getItemCount(); i++) {
+                if (optionCombo.getItemAt(i).getIdOpcion() == ev.getIdOpcion()) {
+                    optionCombo.setSelectedIndex(i);
+                    break;
+                }
+            }
+        } else if (optionCombo.getItemCount() > 0) {
+            optionCombo.setSelectedIndex(0);
+        }
+
+        // Si la acreditación guardada no es válida para el tipo, no se elige otra por el usuario:
+        // el combo queda vacío y al guardar se pide elegir una
+        accreditationCombo.setSelectedIndex(-1);
+        for (int i = 0; i < accreditationCombo.getItemCount(); i++) {
+            if (accreditationCombo.getItemAt(i).getIdAcreditacion() == ev.getIdAcreditacion()) {
+                accreditationCombo.setSelectedIndex(i);
+                break;
+            }
+        }
+
+        // Valores por defecto de la Tabla 3 (RF-14): el inicio es hoy y
+        // el fin es el último día del periodo escolar actual. Si ya había un fin pasado sin inicio,
+        // el inicio queda vacío para no bloquear el guardado.
+        startDateField.setText(defaultStartDateText(ev.getFechaInicio(), ev.getFechaFinalizacion(), LocalDate.now()));
+
+        String dueScreen;
+        if (ev.getFechaFinalizacion() != null && !ev.getFechaFinalizacion().isBlank()) {
+            dueScreen = Fechas.toScreen(ev.getFechaFinalizacion());
+        } else {
+            dueScreen = Fechas.toScreen(Periodo.endOf(Periodo.current()));
+        }
+        dueDateField.setText(dueScreen);
+        notesArea.setText(textOrEmpty(ev.getDescripcion()));
+
+        existingDocuments.clear();
+        newFiles.clear();
+        removedDocuments.clear();
+        if (ev.getDocumentos() != null) {
+            existingDocuments.addAll(ev.getDocumentos());
+        }
+        refreshDocumentsList();
     }
 
     static String defaultStartDateText(String startIso, String dueIso, LocalDate today) {
@@ -546,35 +616,28 @@ public class SeguimientoDialog extends JDialog {
         return saved;
     }
 
-    private Evidencia buildEvidence(String startDateIso, String dueDateIso) {
+    // Solo se mandan los campos de seguimiento; el servicio conserva los datos de alta guardados
+    Evidencia buildEvidence(String startDateIso, String dueDateIso) {
         Evidencia ev = new Evidencia();
         if (sourceEvidence != null) {
             ev.setIdEvidencia(sourceEvidence.getIdEvidencia());
             ev.setIdPlanAcademico(sourceEvidence.getIdPlanAcademico());
+            ev.setIdTipoEvidencia(sourceEvidence.getIdTipoEvidencia());
+            ev.setIdAcreditacion(sourceEvidence.getIdAcreditacion());
             ev.setDocumentos(sourceEvidence.getDocumentos());
         }
 
-        ev.setTitulo(titleField.getText().trim());
         String notes = notesArea.getText();
-        ev.setDescripcion(notes.isBlank() ? null : notes);
-        ev.setPeriodo((String) periodCombo.getSelectedItem());
+        if (notes.isBlank()) {
+            ev.setDescripcion(null);
+        } else {
+            ev.setDescripcion(notes);
+        }
 
         Estatus selectedStatus = (Estatus) statusCombo.getSelectedItem();
         if (selectedStatus != null) {
             ev.setIdEstatus(selectedStatus.getIdEstatus());
             ev.setNombreEstatus(selectedStatus.getNombreEstatus());
-        }
-
-        Categoria selectedCategory = (Categoria) categoryCombo.getSelectedItem();
-        if (selectedCategory != null) {
-            ev.setIdCategoria(selectedCategory.getIdCategoria());
-            ev.setNombreCategoria(selectedCategory.getNombreCategoria());
-        }
-
-        TipoEvidencia selectedType = (TipoEvidencia) typeCombo.getSelectedItem();
-        if (selectedType != null) {
-            ev.setIdTipoEvidencia(selectedType.getIdTipoEvidencia());
-            ev.setNombreTipoEvidencia(selectedType.getNombreTipoEvidencia());
         }
 
         Opcion selectedOption = (Opcion) optionCombo.getSelectedItem();
@@ -587,7 +650,7 @@ public class SeguimientoDialog extends JDialog {
         }
 
         Acreditacion selectedAcc = (Acreditacion) accreditationCombo.getSelectedItem();
-        if (selectedAcc != null) {
+        if (accreditationField.isVisible() && selectedAcc != null) {
             ev.setIdAcreditacion(selectedAcc.getIdAcreditacion());
             ev.setNombreAcreditacion(selectedAcc.getNombreAcreditacion());
         }

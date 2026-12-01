@@ -16,6 +16,7 @@ public class InfoBox extends JPanel {
         title.putClientProperty("FlatLaf.style", "font: semibold, size: 13");
 
         textArea.setEditable(false);
+        TableCopySupport.makeCopyable(textArea);
         textArea.setLineWrap(true);
         textArea.setWrapStyleWord(true);
         textArea.setBackground(UIManager.getColor("Panel.subtleBackground"));

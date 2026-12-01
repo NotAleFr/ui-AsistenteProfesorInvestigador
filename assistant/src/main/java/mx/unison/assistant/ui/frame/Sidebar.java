@@ -14,6 +14,7 @@ public class Sidebar extends JPanel {
     JPanel tilesPanel = new JPanel();
     Map<Section, JToggleButton> sectionTiles = new EnumMap<>(Section.class);
     JToggleButton alertsTile;
+    private final JTextArea welcome = new JTextArea();
 
     public Sidebar(Consumer<Section> onSelect, Runnable onToggleAlerts) {
         this.onSelect = onSelect;
@@ -38,7 +39,12 @@ public class Sidebar extends JPanel {
         JLabel title = new JLabel("<html>Asistente<br>Profesor-Investigador</html>");
         title.putClientProperty("FlatLaf.style", "font: bold, size: 15");
 
-        JLabel welcome = new JLabel("Bienvenida, Dra. Pesantes");
+        welcome.setEditable(false);
+        welcome.setFocusable(false);
+        welcome.setOpaque(false);
+        welcome.setLineWrap(true);
+        welcome.setWrapStyleWord(true);
+        welcome.setAlignmentX(Component.LEFT_ALIGNMENT);
         welcome.setForeground(UIManager.getColor("Text.secondaryForeground"));
         welcome.putClientProperty("FlatLaf.style", "font: size: 12");
 
@@ -95,6 +101,11 @@ public class Sidebar extends JPanel {
 
         tilesPanel.add(tile);
         return tile;
+    }
+
+    public void setAcademicName(String academicName) {
+        welcome.setText(academicName.isBlank() ? "Hola" : "Hola, " + academicName);
+        welcome.setToolTipText(academicName);
     }
 
     public void selectSection(Section section) {

@@ -22,6 +22,7 @@ import mx.unison.assistant.data.DatabaseConnection;
 import mx.unison.assistant.data.DocumentoDAO;
 import mx.unison.assistant.data.EvidenciaDAO;
 import mx.unison.assistant.data.PlanAcademicoDAO;
+import mx.unison.assistant.model.Acreditacion;
 import mx.unison.assistant.model.AlertaItem;
 import mx.unison.assistant.model.Categoria;
 import mx.unison.assistant.model.Documento;
@@ -49,6 +50,12 @@ class BackendServicesTest {
     private static final int OPCION_COORDINADOR = 1;    // 80 pts, del tipo 1
     private static final int OPCION_DE_OTRO_TIPO = 4;   // pertenece al tipo 2
     private static final int ESTATUS_ENTREGADO = 3;
+    private static final int TIPO_ARTICULO_INDEXADO = 36;   // I.2.4.1: incluye Publicado
+    private static final int TIPO_PONENCIA = 42;            // I.2.5.2
+    private static final int ACREDITACION_PENDIENTE = 1;
+    private static final int ACREDITACION_EN_REVISION = 2;
+    private static final int ACREDITACION_ACEPTADO = 3;
+    private static final int ACREDITACION_PUBLICADO = 4;
 
     @TempDir
     Path tempDir;
@@ -72,8 +79,8 @@ class BackendServicesTest {
         alertaService = new AlertaService(evidenciaDAO, new AlertaDAO());
         catalogoService = new CatalogoService(new CatalogoDAO());
         ajustesService = new AjustesService(documentoService);
-        planService = new PlanService(new PlanAcademicoDAO(), evidenciaDAO, documentoService, alertaService);
-        evidenciaService = new EvidenciaService(evidenciaDAO, documentoService, alertaService);
+        planService = new PlanService(new PlanAcademicoDAO(), evidenciaDAO, new CatalogoDAO(), documentoService, alertaService);
+        evidenciaService = new EvidenciaService(evidenciaDAO, new CatalogoDAO(), documentoService, alertaService);
     }
 
     @AfterEach
@@ -188,9 +195,9 @@ class BackendServicesTest {
     @Test
     void testEditarRegistroCambiandoTipoQuitaLaOpcion() throws Exception {
         PlanAcademico plan = planService.createPlan("Plan tipo", 2026, "2026-2");
-        Evidencia registro = planService.addRecord(nuevoRegistro(plan));
-        registro.setIdOpcion(OPCION_COORDINADOR);
-        evidenciaService.updateTracking(registro, null, null);
+        Evidencia nuevo = nuevoRegistro(plan);
+        nuevo.setIdOpcion(OPCION_COORDINADOR);
+        Evidencia registro = planService.addRecord(nuevo);
 
         registro.setTitulo("Título nuevo");
         planService.updateRecord(registro);
@@ -205,8 +212,7 @@ class BackendServicesTest {
 
     @Test
     void testOpcionDeOtroTipoSeRechaza() throws Exception {
-        PlanAcademico plan = planService.createPlan("Plan opcion ajena", 2026, "2026-2");
-        Evidencia registro = planService.addRecord(nuevoRegistro(plan));
+        Evidencia registro = registroEnSeguimiento();
         registro.setIdOpcion(OPCION_DE_OTRO_TIPO);
 
         assertThrows(SQLException.class, () -> evidenciaService.updateTracking(registro, null, null));
@@ -256,17 +262,17 @@ class BackendServicesTest {
             private int intentos = 0;
 
             @Override
-            public Documento stageFile(File sourceFile, int idEvidencia, String categoryName)
+            public Documento stageFile(File sourceFile, int idEvidencia, int categoryId)
                     throws java.io.IOException {
                 intentos++;
                 if (intentos == 2) {
                     throw new java.io.IOException("Error simulado al copiar segundo adjunto");
                 }
-                return super.stageFile(sourceFile, idEvidencia, categoryName);
+                return super.stageFile(sourceFile, idEvidencia, categoryId);
             }
         };
         EvidenciaService servicioConFallo = new EvidenciaService(
-                new EvidenciaDAO(), documentoServiceConFallo, alertaService);
+                new EvidenciaDAO(), new CatalogoDAO(), documentoServiceConFallo, alertaService);
 
         Evidencia editada = evidenciaService.findById(registro.getIdEvidencia()).get();
         editada.setTitulo("Título modificado que debe revertirse");
@@ -324,7 +330,8 @@ class BackendServicesTest {
         evidenciaService.updateTracking(conOpcionInvalida, List.of(archivoNuevo), List.of(documentoAnterior));
 
         Evidencia trasReintento = evidenciaService.findById(registro.getIdEvidencia()).get();
-        assertEquals("Cambio rechazado por SQL", trasReintento.getTitulo());
+        // Seguimiento no cambia el título (RF-14)
+        assertEquals(estadoInicial.getTitulo(), trasReintento.getTitulo());
         assertEquals(1, trasReintento.getDocumentos().size());
         assertEquals("nuevo.pdf", trasReintento.getDocumentos().get(0).getNombreOriginal());
         assertFalse(Files.exists(archivoAnterior));
@@ -478,7 +485,7 @@ class BackendServicesTest {
             }
         };
         EvidenciaService servicioConFalloBorrado = new EvidenciaService(
-                new EvidenciaDAO(), documentoServiceConFalloBorrado, alertaService);
+                new EvidenciaDAO(), new CatalogoDAO(), documentoServiceConFalloBorrado, alertaService);
 
         List<String> failedNames = servicioConFalloBorrado.updateTracking(registro, null, List.of(doc));
 
@@ -649,7 +656,7 @@ class BackendServicesTest {
         agregarEvidencia("2026-1", true, ESTATUS_ENTREGADO, null);
         agregarEvidencia("2025-2", true, 1, null);
 
-        assertTrue(alertaService.getStartupReminderItems(LocalDate.of(2026, 7, 15)).isEmpty());
+        assertTrue(alertaService.getStartupReminderItems(LocalDate.of(2026, 6, 15)).isEmpty());
 
         List<RecordatorioItem> items = alertaService.getStartupReminderItems(LocalDate.of(2026, 8, 1));
         assertEquals(1, items.size());
@@ -676,15 +683,15 @@ class BackendServicesTest {
 
     @Test
     void testRecordatorioDeVencimientoCuentaSoloPendientesDeHoyYManana() throws Exception {
-        agregarEvidencia("2026-1", true, 1, "2026-04-15");
-        agregarEvidencia("2026-1", true, 1, "2026-04-16");
-        agregarEvidencia("2026-1", true, 1, "2026-04-14");
-        agregarEvidencia("2026-1", true, 1, "2026-04-17");
-        agregarEvidencia("2026-1", true, ESTATUS_ENTREGADO, "2026-04-15");
+        agregarEvidencia("2026-1", true, 1, "2026-05-15");
+        agregarEvidencia("2026-1", true, 1, "2026-05-16");
+        agregarEvidencia("2026-1", true, 1, "2026-05-14");
+        agregarEvidencia("2026-1", true, 1, "2026-05-17");
+        agregarEvidencia("2026-1", true, ESTATUS_ENTREGADO, "2026-05-15");
         AlertaDAO alertaDAO = new AlertaDAO();
         alertaDAO.replaceAll(List.of("Alerta guardada"));
 
-        List<RecordatorioItem> items = alertaService.getStartupReminderItems(LocalDate.of(2026, 4, 15));
+        List<RecordatorioItem> items = alertaService.getStartupReminderItems(LocalDate.of(2026, 5, 15));
         assertEquals(1, items.size());
         assertEquals("Vence pronto", items.get(0).etiqueta());
         assertTrue(items.get(0).urgente());
@@ -715,7 +722,7 @@ class BackendServicesTest {
         agregarEvidencia("2026-2", true, 1, " ");
 
         assertTrue(alertaService.getStartupReminderItems(LocalDate.of(2026, 8, 1)).isEmpty());
-        assertTrue(alertaService.getStartupReminderItems(LocalDate.of(2026, 7, 15)).isEmpty());
+        assertTrue(alertaService.getStartupReminderItems(LocalDate.of(2026, 6, 15)).isEmpty());
     }
 
     @Test
@@ -932,6 +939,203 @@ class BackendServicesTest {
             assertTrue(resultado.next());
             return resultado.getInt(1);
         }
+    }
+
+    @Test
+    void testUpdateRecordSoloSePermiteEnBorrador() throws Exception {
+        PlanAcademico plan = planService.createPlan(nextHelperPlanName("Plan bloqueo"), 2026, "2026-2");
+        Evidencia enBorrador = planService.addRecord(nuevoRegistro(plan));
+        enBorrador.setTitulo("Editado en borrador");
+        assertDoesNotThrow(() -> planService.updateRecord(enBorrador));
+
+        planService.activatePlan(plan.getIdPlanAcademico());
+        Evidencia enActivo = evidenciaService.findById(enBorrador.getIdEvidencia()).orElseThrow();
+        enActivo.setTitulo("Editado en activo");
+        IllegalStateException errorActivo = assertThrows(IllegalStateException.class,
+                () -> planService.updateRecord(enActivo));
+        assertTrue(errorActivo.getMessage().contains("ya no se pueden editar"));
+        assertEquals("Editado en borrador",
+                evidenciaService.findById(enBorrador.getIdEvidencia()).orElseThrow().getTitulo());
+
+        // En un plan activo sí se agregan y borran registros (RF-05, RF-06)
+        Evidencia agregado = assertDoesNotThrow(() -> planService.addRecord(nuevoRegistro(plan)));
+        assertEquals(0, planService.deleteRecords(List.of(agregado.getIdEvidencia())));
+
+        ejecutarEnArchivo(Path.of(DatabaseConnection.getDbFilePath()),
+                "UPDATE PlanAcademico SET Estado = 'ARCHIVADO' WHERE IdPlanAcademico = " + plan.getIdPlanAcademico());
+        Evidencia enArchivado = evidenciaService.findById(enBorrador.getIdEvidencia()).orElseThrow();
+        enArchivado.setTitulo("Editado en archivado");
+        assertThrows(IllegalStateException.class, () -> planService.updateRecord(enArchivado));
+    }
+
+    @Test
+    void testUpdatePlanFieldsEnDaoRevisaElPlanEnLaMismaTransaccion() throws Exception {
+        // Se llama al DAO directo: aunque quien llama no revise el plan, el UPDATE no se aplica
+        EvidenciaDAO evidenciaDAO = new EvidenciaDAO();
+        Evidencia registro = registroEnSeguimiento();
+        Evidencia cambios = evidenciaService.findById(registro.getIdEvidencia()).orElseThrow();
+        cambios.setTitulo("Editado en activo");
+        IllegalStateException bloqueado = assertThrows(IllegalStateException.class,
+                () -> evidenciaDAO.updatePlanFields(cambios));
+        assertEquals(EvidenciaDAO.LOCKED_RECORD_MESSAGE, bloqueado.getMessage());
+        assertEquals("Evidencia de prueba",
+                evidenciaService.findById(registro.getIdEvidencia()).orElseThrow().getTitulo());
+
+        cambios.setIdEvidencia(999_999);
+        IllegalArgumentException inexistente = assertThrows(IllegalArgumentException.class,
+                () -> evidenciaDAO.updatePlanFields(cambios));
+        assertEquals(EvidenciaDAO.MISSING_RECORD_MESSAGE, inexistente.getMessage());
+    }
+
+    @Test
+    void testUpdateTrackingSoloEnPlanesActivos() throws Exception {
+        // Borrador: el seguimiento no aplica todavía
+        PlanAcademico borrador = planService.createPlan(nextHelperPlanName("Plan borrador"), 2026, "2026-2");
+        Evidencia enBorrador = planService.addRecord(nuevoRegistro(borrador));
+        Evidencia cambiosBorrador = evidenciaService.findById(enBorrador.getIdEvidencia()).orElseThrow();
+        cambiosBorrador.setIdEstatus(ESTATUS_ENTREGADO);
+        IllegalStateException errorBorrador = assertThrows(IllegalStateException.class,
+                () -> evidenciaService.updateTracking(cambiosBorrador, List.of(crearPdf("borrador.pdf")), null));
+        assertEquals(EvidenciaDAO.INACTIVE_PLAN_TRACKING_MESSAGE, errorBorrador.getMessage());
+        Evidencia sinCambios = evidenciaService.findById(enBorrador.getIdEvidencia()).orElseThrow();
+        assertNotEquals(ESTATUS_ENTREGADO, sinCambios.getIdEstatus());
+        assertTrue(sinCambios.getDocumentos().isEmpty());
+
+        // Una base existente puede contener planes archivados.
+        Evidencia registro = registroEnSeguimiento();
+        Evidencia cambios = evidenciaService.findById(registro.getIdEvidencia()).orElseThrow();
+        ejecutarEnArchivo(Path.of(DatabaseConnection.getDbFilePath()),
+                "UPDATE PlanAcademico SET Estado = 'ARCHIVADO' WHERE IdPlanAcademico = " + registro.getIdPlanAcademico());
+        cambios.setIdEstatus(ESTATUS_ENTREGADO);
+        assertThrows(IllegalStateException.class, () -> evidenciaService.updateTracking(cambios, null, null));
+
+        // Registro que ya no existe
+        Evidencia otro = registroEnSeguimiento();
+        Evidencia borrado = evidenciaService.findById(otro.getIdEvidencia()).orElseThrow();
+        planService.deleteRecord(otro.getIdEvidencia());
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                    () -> new EvidenciaDAO().updateTrackingOnly(conn, borrado));
+            assertEquals(EvidenciaDAO.MISSING_RECORD_MESSAGE, error.getMessage());
+        }
+    }
+
+    @Test
+    void testCopiarRegistrosUsaLaPrimeraAcreditacionPermitidaDelTipo() throws Exception {
+        // Si el tipo no permite "Pendiente", la copia toma la primera acreditación que sí permite (RF-04)
+        try (Connection conn = DatabaseConnection.getConnection();
+             Statement stmt = conn.createStatement()) {
+            stmt.executeUpdate("DELETE FROM TipoAcreditacionPermitida WHERE IdTipoEvidencia = " + TIPO_PONENCIA
+                    + " AND IdAcreditacion = " + ACREDITACION_PENDIENTE);
+        }
+        PlanAcademico plan = planService.createPlan(nextHelperPlanName("Plan origen"), 2026, "2026-2");
+        Evidencia ponencia = nuevoRegistro(plan);
+        ponencia.setIdTipoEvidencia(TIPO_PONENCIA);
+        planService.addRecord(ponencia);
+        planService.addRecord(nuevoRegistro(plan));
+
+        PlanAcademico copia = planService.duplicatePlan(plan.getIdPlanAcademico(),
+                PlanService.DuplicateMode.INDEPENDENT_COPY, nextHelperPlanName("Copia"), 2026, "2026-2");
+        for (Evidencia copiado : planService.getRecords(copia.getIdPlanAcademico())) {
+            if (copiado.getIdTipoEvidencia() == TIPO_PONENCIA) {
+                assertEquals(ACREDITACION_EN_REVISION, copiado.getIdAcreditacion());
+            } else {
+                assertEquals(ACREDITACION_PENDIENTE, copiado.getIdAcreditacion());
+            }
+        }
+        assertEquals(2, planService.countRecords(copia.getIdPlanAcademico()));
+    }
+
+    @Test
+    void testUpdateTrackingNoCambiaLosDatosDeAlta() throws Exception {
+        Evidencia registro = registroEnSeguimiento();
+        PlanAcademico otroPlan = planService.createPlan(nextHelperPlanName("Otro plan"), 2027, "2027-1");
+
+        Evidencia cambios = evidenciaService.findById(registro.getIdEvidencia()).orElseThrow();
+        cambios.setTitulo("Título cambiado");
+        cambios.setPeriodo("2027-1");
+        cambios.setAnio(2027);
+        cambios.setIdTipoEvidencia(2);
+        cambios.setIdPlanAcademico(otroPlan.getIdPlanAcademico());
+        cambios.setIdOpcion(OPCION_COORDINADOR);
+        cambios.setIdEstatus(ESTATUS_ENTREGADO);
+        cambios.setDescripcion("Notas nuevas");
+        evidenciaService.updateTracking(cambios, null, null);
+
+        Evidencia guardada = evidenciaService.findById(registro.getIdEvidencia()).orElseThrow();
+        assertEquals("Evidencia de prueba", guardada.getTitulo());
+        assertEquals("2026-2", guardada.getPeriodo());
+        assertEquals(2026, guardada.getAnio());
+        assertEquals(TIPO_DISENO_PLANES, guardada.getIdTipoEvidencia());
+        assertEquals(registro.getIdPlanAcademico(), guardada.getIdPlanAcademico());
+        assertEquals(OPCION_COORDINADOR, guardada.getIdOpcion());
+        assertEquals(ESTATUS_ENTREGADO, guardada.getIdEstatus());
+        assertEquals("Notas nuevas", guardada.getDescripcion());
+    }
+
+    @Test
+    void testUpdateTrackingOnlyEnDaoNoTocaLosDatosDeAlta() throws Exception {
+        Evidencia registro = registroEnSeguimiento();
+        Evidencia cambios = evidenciaService.findById(registro.getIdEvidencia()).orElseThrow();
+        cambios.setTitulo("Otro título");
+        cambios.setPeriodo("2030-1");
+        cambios.setAnio(2030);
+        cambios.setIdEstatus(ESTATUS_ENTREGADO);
+
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            new EvidenciaDAO().updateTrackingOnly(conn, cambios);
+        }
+
+        Evidencia guardada = evidenciaService.findById(registro.getIdEvidencia()).orElseThrow();
+        assertEquals("Evidencia de prueba", guardada.getTitulo());
+        assertEquals("2026-2", guardada.getPeriodo());
+        assertEquals(2026, guardada.getAnio());
+        assertEquals(ESTATUS_ENTREGADO, guardada.getIdEstatus());
+    }
+
+    @Test
+    void testAcreditacionSegunElTipoDeActividad() throws Exception {
+        assertTrue(catalogoService.findAllowedAccreditations(TIPO_DISENO_PLANES).isEmpty());
+        assertEquals(List.of("Pendiente", "En revisión", "Aceptado", "Publicado"),
+                nombresDeAcreditacion(catalogoService.findAllowedAccreditations(TIPO_ARTICULO_INDEXADO)));
+        assertEquals(List.of("Pendiente", "En revisión", "Aceptado", "Publicado"),
+                nombresDeAcreditacion(catalogoService.findAllowedAccreditations(TIPO_PONENCIA)));
+
+        // Tipo sin reglas: no exige acreditación y conserva la guardada
+        Evidencia sinReglas = registroEnSeguimiento();
+        assertFalse(sinReglas.isAplicaAcreditacion());
+        Evidencia cambioSinReglas = evidenciaService.findById(sinReglas.getIdEvidencia()).orElseThrow();
+        cambioSinReglas.setIdAcreditacion(0);
+        cambioSinReglas.setIdEstatus(ESTATUS_ENTREGADO);
+        evidenciaService.updateTracking(cambioSinReglas, null, null);
+        assertEquals(1, evidenciaService.findById(sinReglas.getIdEvidencia()).orElseThrow().getIdAcreditacion());
+
+        // Investigación admite Publicado y Aceptado.
+        PlanAcademico plan = planService.createPlan(nextHelperPlanName("Plan ponencias"), 2026, "2026-2");
+        Evidencia ponencia = nuevoRegistro(plan);
+        ponencia.setIdTipoEvidencia(TIPO_PONENCIA);
+        Evidencia guardada = planService.addRecord(ponencia);
+        assertTrue(guardada.isAplicaAcreditacion());
+        assertEquals(ACREDITACION_PENDIENTE, guardada.getIdAcreditacion());
+        planService.activatePlan(plan.getIdPlanAcademico());
+
+        guardada.setIdAcreditacion(ACREDITACION_PUBLICADO);
+        evidenciaService.updateTracking(guardada, null, null);
+        assertEquals(ACREDITACION_PUBLICADO,
+                evidenciaService.findById(guardada.getIdEvidencia()).orElseThrow().getIdAcreditacion());
+
+        guardada.setIdAcreditacion(ACREDITACION_ACEPTADO);
+        evidenciaService.updateTracking(guardada, null, null);
+        assertEquals(ACREDITACION_ACEPTADO,
+                evidenciaService.findById(guardada.getIdEvidencia()).orElseThrow().getIdAcreditacion());
+    }
+
+    private List<String> nombresDeAcreditacion(List<Acreditacion> acreditaciones) {
+        List<String> nombres = new ArrayList<>();
+        for (Acreditacion acreditacion : acreditaciones) {
+            nombres.add(acreditacion.getNombreAcreditacion());
+        }
+        return nombres;
     }
 
     private Evidencia registroEnSeguimiento() throws Exception {

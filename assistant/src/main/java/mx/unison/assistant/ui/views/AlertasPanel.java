@@ -14,6 +14,7 @@ import mx.unison.assistant.model.AlertaItem;
 import mx.unison.assistant.model.Evidencia;
 import mx.unison.assistant.model.RecordatorioItem;
 import mx.unison.assistant.service.AppServices;
+import mx.unison.assistant.ui.common.TableCopySupport;
 import mx.unison.assistant.ui.common.Ui;
 import mx.unison.assistant.ui.dialogs.RecordatoriosDialog;
 
@@ -204,7 +205,7 @@ public class AlertasPanel extends JPanel {
     private JTextArea createCardText(String content, String flatLafStyle) {
         JTextArea text = new JTextArea(content);
         text.setEditable(false);
-        text.setFocusable(false);
+        TableCopySupport.makeCopyable(text);
         text.setLineWrap(true);
         text.setWrapStyleWord(true);
         text.setOpaque(false);

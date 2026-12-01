@@ -14,6 +14,7 @@ import mx.unison.assistant.model.Fechas;
 import mx.unison.assistant.model.Periodo;
 import mx.unison.assistant.model.RecordatorioItem;
 import mx.unison.assistant.ui.common.DialogBar;
+import mx.unison.assistant.ui.common.TableCopySupport;
 import mx.unison.assistant.ui.common.Ui;
 
 // Diálogo emergente de recordatorios al iniciar la aplicación (RF-21)
@@ -114,7 +115,7 @@ public class RecordatoriosDialog extends JDialog {
 
         JTextArea detail = new JTextArea(reminder.detalle());
         detail.setEditable(false);
-        detail.setFocusable(false);
+        TableCopySupport.makeCopyable(detail);
         detail.setLineWrap(true);
         detail.setWrapStyleWord(true);
         detail.setOpaque(false);

@@ -63,14 +63,22 @@ class SeguimientoFiltersAndTabsTest {
     }
 
     @Test
-    void testSeleccionaAnioInicialConDatosHistoricosSinSaltarAFuturo() {
+    void testSeleccionaAnioInicialSegunLosDatos() {
         Evidencia ev2025 = evidenciaEnPeriodo("2025-2");
         Evidencia ev2027 = evidenciaEnPeriodo("2027-1");
 
         assertEquals("2025", SeguimientoView.resolveSelectedYear(
                 null, List.of(ev2025), Set.of(2026, 2025, 2024), 2026));
-        assertEquals("2026", SeguimientoView.resolveSelectedYear(
+        // Un plan que solo tiene registros en un año futuro abre en ese año
+        assertEquals("2027", SeguimientoView.resolveSelectedYear(
                 null, List.of(ev2027), Set.of(2027, 2026, 2025), 2026));
+        assertEquals("2027", SeguimientoView.resolveSelectedYear(
+                null, List.of(evidenciaEnPeriodo("2028-1"), ev2027), Set.of(2028, 2027, 2026), 2026));
+        // Con datos pasados y futuros se prefiere el pasado más reciente
+        assertEquals("2025", SeguimientoView.resolveSelectedYear(
+                null, List.of(ev2027, ev2025), Set.of(2027, 2026, 2025), 2026));
+        assertEquals("2026", SeguimientoView.resolveSelectedYear(
+                null, List.of(), Set.of(2026, 2025), 2026));
         assertEquals("2025", SeguimientoView.resolveSelectedYear(
                 "2025", List.of(ev2025, evidenciaEnPeriodo("2026-1")), Set.of(2026, 2025), 2026));
     }
@@ -128,7 +136,7 @@ class SeguimientoFiltersAndTabsTest {
         String currentSem2 = currentYear + "-2";
         String previousSem2 = previousYear + "-2";
 
-        Evidencia evCurrentSem1 = crearEvidenciaActiva(services, "Evidencia S1", currentYear, currentSem1);
+        crearEvidenciaActiva(services, "Evidencia S1", currentYear, currentSem1);
         crearEvidenciaActiva(services, "Evidencia S2", currentYear, currentSem2);
         crearEvidenciaActiva(services, "Evidencia Anterior", previousYear, previousSem2);
 
@@ -165,10 +173,9 @@ class SeguimientoFiltersAndTabsTest {
             assertEquals(FiltrosPanel.ALL, view.filtrosPanel.getAppliedFilter().period());
         });
 
-        // Editar una evidencia a un año nuevo y recargar agrega ese año al combo
+        // Dar de alta una evidencia en un año nuevo y recargar agrega ese año al combo
         int movedYear = currentYear - 3;
-        evCurrentSem1.setPeriodo(movedYear + "-1");
-        services.evidencias.updateTracking(evCurrentSem1, null, null);
+        crearEvidenciaActiva(services, "Evidencia de otro año", movedYear, movedYear + "-1");
 
         SwingUtilities.invokeAndWait(() -> {
             FlatLaf.registerCustomDefaultsSource("theme");

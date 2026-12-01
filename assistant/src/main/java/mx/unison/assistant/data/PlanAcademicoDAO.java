@@ -5,35 +5,52 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import mx.unison.assistant.model.Documento;
+import mx.unison.assistant.model.EstadoPlan;
 import mx.unison.assistant.model.PlanAcademico;
 
 /**
  * Objeto de Acceso a Datos (DAO) para la tabla {@code PlanAcademico}.
- * Permite listar, crear, actualizar y eliminar planes de trabajo semestrales (RF-01, RF-02, RF-09).
+ * Permite listar, crear, versionar, activar y eliminar planes (RF-01, RF-02, RF-08, RF-09, RF-24).
  */
 public class PlanAcademicoDAO {
 
+    private static final String SELECT_COLUMNS =
+            "SELECT IdPlanAcademico, NombrePlan, AnioPlan, PeriodoPlan, Estado, IdPlanOrigen, "
+          + "FechaCreacion, FechaModificacion FROM PlanAcademico ";
+    private static final String ORDER_BY_PERIOD = "ORDER BY AnioPlan DESC, PeriodoPlan DESC, IdPlanAcademico ASC";
+
+    // UNION descarta IDs repetidos si IdPlanOrigen forma un ciclo.
+    private static final String ROOT_OF_LINEAGE =
+            "WITH RECURSIVE ancestors(IdPlan, IdOrigen) AS ("
+          + "SELECT IdPlanAcademico, IdPlanOrigen FROM PlanAcademico WHERE IdPlanAcademico = ? "
+          + "UNION SELECT p.IdPlanAcademico, p.IdPlanOrigen FROM PlanAcademico p "
+          + "INNER JOIN ancestors a ON p.IdPlanAcademico = a.IdOrigen) "
+          + "SELECT IdPlan FROM ancestors WHERE IdOrigen IS NULL";
+
+    private final EvidenciaDAO evidenciaDAO = new EvidenciaDAO();
+
     /**
-     * Obtiene todos los planes académicos registrados ordenados del más reciente al más antiguo.
+     * Obtiene los planes ordenados del más reciente al más antiguo.
      *
      * @return lista de {@link PlanAcademico}.
      * @throws SQLException si ocurre un error SQL.
      */
     public List<PlanAcademico> findAll() throws SQLException {
-        String sql = "SELECT IdPlanAcademico, NombrePlan, AnioPlan, PeriodoPlan, Activo "
-                   + "FROM PlanAcademico ORDER BY AnioPlan DESC, PeriodoPlan DESC, IdPlanAcademico ASC";
-        List<PlanAcademico> list = new ArrayList<>();
+        String sql = SELECT_COLUMNS + ORDER_BY_PERIOD;
+        List<PlanAcademico> plans = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql);
              ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
-                list.add(mapRow(rs));
+                plans.add(mapRow(rs));
             }
         }
-        return list;
+        return plans;
     }
 
     /**
@@ -44,10 +61,13 @@ public class PlanAcademicoDAO {
      * @throws SQLException si ocurre un error SQL.
      */
     public Optional<PlanAcademico> findById(int idPlanAcademico) throws SQLException {
-        String sql = "SELECT IdPlanAcademico, NombrePlan, AnioPlan, PeriodoPlan, Activo "
-                   + "FROM PlanAcademico WHERE IdPlanAcademico = ?";
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            return findById(conn, idPlanAcademico);
+        }
+    }
+
+    private Optional<PlanAcademico> findById(Connection conn, int idPlanAcademico) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(SELECT_COLUMNS + "WHERE IdPlanAcademico = ?")) {
             ps.setInt(1, idPlanAcademico);
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
@@ -59,19 +79,59 @@ public class PlanAcademicoDAO {
     }
 
     /**
-     * Inserta un nuevo plan académico en la base de datos.
+     * Inserta un nuevo plan académico con su estado y plan de origen.
+     * Las fechas de creación y modificación las pone SQLite.
      *
      * @param plan objeto {@link PlanAcademico} a guardar.
      * @return identificador autogenerado del nuevo plan.
      * @throws SQLException si ocurre un error SQL.
      */
     public int insert(PlanAcademico plan) throws SQLException {
-        String sql = "INSERT INTO PlanAcademico (NombrePlan, AnioPlan, PeriodoPlan) VALUES (?, ?, ?)";
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            return insert(conn, plan);
+        }
+    }
+
+    /**
+     * Inserta un plan nuevo y copia los registros base de otro plan en una sola transacción (RF-24).
+     * Los registros copiados quedan en Pendiente, sin fechas, sin opción y sin documentos adjuntos.
+     *
+     * @param plan plan nuevo a guardar.
+     * @param sourcePlanId plan de donde se copian los registros.
+     * @param targetPeriod periodo para los registros copiados; {@code null} conserva el de cada registro.
+     * @return número de registros copiados.
+     * @throws IllegalArgumentException si el origen ya no existe.
+     * @throws SQLException si ocurre un error SQL; en ese caso no se guarda nada.
+     */
+    public int insertWithBaseRecords(PlanAcademico plan, int sourcePlanId, String targetPeriod) throws SQLException {
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                Optional<PlanAcademico> source = findById(conn, sourcePlanId);
+                if (source.isEmpty()) {
+                    throw new IllegalArgumentException("El plan de origen ya no existe.");
+                }
+                int newPlanId = insert(conn, plan);
+                int copiedRecordCount = evidenciaDAO.copyBaseRecords(conn, sourcePlanId, newPlanId, targetPeriod);
+                conn.commit();
+                return copiedRecordCount;
+            } catch (SQLException | RuntimeException e) {
+                conn.rollback();
+                plan.setIdPlanAcademico(0);
+                throw e;
+            }
+        }
+    }
+
+    private int insert(Connection conn, PlanAcademico plan) throws SQLException {
+        String sql = "INSERT INTO PlanAcademico (NombrePlan, AnioPlan, PeriodoPlan, Estado, IdPlanOrigen) "
+                   + "VALUES (?, ?, ?, ?, ?)";
+        try (PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
             ps.setString(1, plan.getNombrePlan());
             ps.setInt(2, plan.getAnioPlan());
             ps.setString(3, plan.getPeriodoPlan());
+            ps.setString(4, plan.getEstado().toDb());
+            setPlanOrigen(ps, 5, plan.getIdPlanOrigen());
             ps.executeUpdate();
             try (ResultSet keys = ps.getGeneratedKeys()) {
                 if (keys.next()) {
@@ -81,72 +141,145 @@ public class PlanAcademicoDAO {
                 }
             }
         }
-        return -1;
+        throw new SQLException("No se obtuvo el ID del plan académico nuevo.");
     }
 
     /**
-     * Actualiza los datos de un plan académico existente.
+     * Regresa la raíz del linaje del plan: el primer plan sin {@code IdPlanOrigen} subiendo por sus orígenes.
      *
-     * @param plan plan con los datos actualizados.
+     * @param idPlanAcademico plan del que se busca la raíz.
+     * @return ID de la raíz; el mismo plan si no deriva de otro.
      * @throws SQLException si ocurre un error SQL.
      */
-    public void update(PlanAcademico plan) throws SQLException {
-        String sql = "UPDATE PlanAcademico SET NombrePlan = ?, AnioPlan = ?, PeriodoPlan = ? "
-                   + "WHERE IdPlanAcademico = ?";
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, plan.getNombrePlan());
-            ps.setInt(2, plan.getAnioPlan());
-            ps.setString(3, plan.getPeriodoPlan());
-            ps.setInt(4, plan.getIdPlanAcademico());
-            ps.executeUpdate();
+    public int findLineageRootId(int idPlanAcademico) throws SQLException {
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            return findLineageRootId(conn, idPlanAcademico);
         }
     }
 
-    /** Da de alta el plan: sus evidencias pasan a Seguimiento (RF-08). */
-    public void activate(int idPlanAcademico) throws SQLException {
-        String sql = "UPDATE PlanAcademico SET Activo = 1 WHERE IdPlanAcademico = ?";
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+    private int findLineageRootId(Connection conn, int idPlanAcademico) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(ROOT_OF_LINEAGE)) {
             ps.setInt(1, idPlanAcademico);
-            ps.executeUpdate();
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    return rs.getInt(1);
+                }
+            }
+        }
+        return idPlanAcademico;
+    }
+
+    /** Da de alta el plan indicado. */
+    public void activate(int idPlanAcademico) throws SQLException {
+        String sql = "UPDATE PlanAcademico SET Estado = 'ACTIVO' WHERE IdPlanAcademico = ?";
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement statement = conn.prepareStatement(sql)) {
+            statement.setInt(1, idPlanAcademico);
+            if (statement.executeUpdate() == 0) {
+                throw new IllegalArgumentException("El plan académico ya no existe.");
+            }
         }
     }
 
     /**
      * Elimina un plan académico y todas sus evidencias en una sola transacción (RF-09).
+     * Las versiones derivadas pasan a depender del origen del plan borrado para no romper el linaje.
      *
      * @param idPlanAcademico identificador del plan a borrar.
+     * @return documentos que tenían las evidencias borradas; sus archivos se borran después del COMMIT.
      * @throws SQLException si ocurre un error SQL; en ese caso no se borra nada.
      */
-    public void delete(int idPlanAcademico) throws SQLException {
-        // Evidencia.IdPlanAcademico es ON DELETE RESTRICT: primero se borran las evidencias
-        // (sus Documento se borran solos por ON DELETE CASCADE) y luego el plan, en una sola transacción.
+    public List<Documento> delete(int idPlanAcademico) throws SQLException {
         try (Connection conn = DatabaseConnection.getConnection()) {
             conn.setAutoCommit(false);
-            try (PreparedStatement deleteEvidencias = conn.prepareStatement(
-                         "DELETE FROM Evidencia WHERE IdPlanAcademico = ?");
-                 PreparedStatement deletePlan = conn.prepareStatement(
-                         "DELETE FROM PlanAcademico WHERE IdPlanAcademico = ?")) {
-                deleteEvidencias.setInt(1, idPlanAcademico);
-                deleteEvidencias.executeUpdate();
-                deletePlan.setInt(1, idPlanAcademico);
-                deletePlan.executeUpdate();
+            try {
+                List<Integer> evidenciaIds = evidenciaDAO.findIdsByPlan(conn, idPlanAcademico);
+                // Evidencia.IdPlanAcademico es ON DELETE RESTRICT; sus Documento se borran por ON DELETE CASCADE
+                List<Documento> deletedDocuments = evidenciaDAO.delete(conn, evidenciaIds);
+                relinkChildVersions(conn, idPlanAcademico);
+                try (PreparedStatement deletePlan = conn.prepareStatement(
+                        "DELETE FROM PlanAcademico WHERE IdPlanAcademico = ?")) {
+                    deletePlan.setInt(1, idPlanAcademico);
+                    deletePlan.executeUpdate();
+                }
                 conn.commit();
-            } catch (SQLException e) {
+                return deletedDocuments;
+            } catch (SQLException | RuntimeException e) {
                 conn.rollback();
                 throw e;
             }
         }
     }
 
+    // Las versiones hijas pasan al origen del plan borrado. Si el plan era raíz, el hijo más antiguo
+    // queda como raíz nueva y los demás hijos dependen de él.
+    private void relinkChildVersions(Connection conn, int idPlanAcademico) throws SQLException {
+        Optional<PlanAcademico> plan = findById(conn, idPlanAcademico);
+        if (plan.isEmpty()) {
+            return;
+        }
+        Integer parentId = plan.get().getIdPlanOrigen();
+        if (parentId == null) {
+            Optional<Integer> newRootId = findOldestChildId(conn, idPlanAcademico);
+            if (newRootId.isEmpty()) {
+                return;
+            }
+            setPlanOrigenOf(conn, newRootId.get(), null);
+            parentId = newRootId.get();
+        }
+        String sql = "UPDATE PlanAcademico SET IdPlanOrigen = ? WHERE IdPlanOrigen = ?";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, parentId);
+            ps.setInt(2, idPlanAcademico);
+            ps.executeUpdate();
+        }
+    }
+
+    private Optional<Integer> findOldestChildId(Connection conn, int idPlanAcademico) throws SQLException {
+        String sql = "SELECT MIN(IdPlanAcademico) FROM PlanAcademico WHERE IdPlanOrigen = ?";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, idPlanAcademico);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    int childId = rs.getInt(1);
+                    if (!rs.wasNull()) {
+                        return Optional.of(childId);
+                    }
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    private void setPlanOrigenOf(Connection conn, int idPlanAcademico, Integer idPlanOrigen) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "UPDATE PlanAcademico SET IdPlanOrigen = ? WHERE IdPlanAcademico = ?")) {
+            setPlanOrigen(ps, 1, idPlanOrigen);
+            ps.setInt(2, idPlanAcademico);
+            ps.executeUpdate();
+        }
+    }
+
+    private void setPlanOrigen(PreparedStatement ps, int index, Integer idPlanOrigen) throws SQLException {
+        if (idPlanOrigen != null) {
+            ps.setInt(index, idPlanOrigen);
+        } else {
+            ps.setNull(index, Types.INTEGER);
+        }
+    }
+
     private PlanAcademico mapRow(ResultSet rs) throws SQLException {
-        return new PlanAcademico(
+        PlanAcademico plan = new PlanAcademico(
                 rs.getInt("IdPlanAcademico"),
                 rs.getString("NombrePlan"),
                 rs.getInt("AnioPlan"),
-                rs.getString("PeriodoPlan"),
-                rs.getInt("Activo") == 1
+                rs.getString("PeriodoPlan")
         );
+        plan.setEstado(EstadoPlan.fromDb(rs.getString("Estado")));
+        int idPlanOrigen = rs.getInt("IdPlanOrigen");
+        plan.setIdPlanOrigen(rs.wasNull() ? null : idPlanOrigen);
+        plan.setFechaCreacion(rs.getString("FechaCreacion"));
+        plan.setFechaModificacion(rs.getString("FechaModificacion"));
+        return plan;
     }
 }

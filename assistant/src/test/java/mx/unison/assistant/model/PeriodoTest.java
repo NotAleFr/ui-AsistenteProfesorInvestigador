@@ -11,8 +11,10 @@ class PeriodoTest {
 
     @Test
     void testPeriodoDeUnaFecha() {
-        assertEquals("2026-1", Periodo.of(LocalDate.of(2026, 6, 30)));
-        assertEquals("2026-2", Periodo.of(LocalDate.of(2026, 7, 1)));
+        assertEquals("2026-1", Periodo.of(LocalDate.of(2026, 1, 1)));
+        assertEquals("2026-1", Periodo.of(LocalDate.of(2026, 7, 31)));
+        assertEquals("2026-2", Periodo.of(LocalDate.of(2026, 8, 1)));
+        assertEquals("2026-2", Periodo.of(LocalDate.of(2026, 12, 31)));
     }
 
     @Test
@@ -28,8 +30,8 @@ class PeriodoTest {
     @Test
     void testInicioYFinDeCadaPeriodo() {
         assertEquals(LocalDate.of(2026, 1, 1), Periodo.startOf("2026-1"));
-        assertEquals(LocalDate.of(2026, 6, 30), Periodo.endOf("2026-1"));
-        assertEquals(LocalDate.of(2026, 7, 1), Periodo.startOf("2026-2"));
+        assertEquals(LocalDate.of(2026, 7, 31), Periodo.endOf("2026-1"));
+        assertEquals(LocalDate.of(2026, 8, 1), Periodo.startOf("2026-2"));
         assertEquals(LocalDate.of(2026, 12, 31), Periodo.endOf("2026-2"));
     }
 
@@ -56,20 +58,31 @@ class PeriodoTest {
     void testVentanasDeRecordatorios() {
         comprobarVentana(Periodo::isPeriodStart, "2026-01-01", "2026-01-20");
         comprobarVentana(Periodo::isPeriodStart, "2026-08-01", "2026-08-20");
-        comprobarVentana(Periodo::isMidPeriod, "2026-03-15", "2026-03-31");
+        comprobarVentana(Periodo::isMidPeriod, "2026-04-01", "2026-04-15");
         comprobarVentana(Periodo::isMidPeriod, "2026-10-01", "2026-10-15");
-        comprobarVentana(Periodo::isPeriodEnd, "2026-06-01", "2026-06-30");
+        comprobarVentana(Periodo::isPeriodEnd, "2026-07-01", "2026-07-31");
         comprobarVentana(Periodo::isPeriodEnd, "2026-11-25", "2026-12-20");
     }
 
     @Test
-    void testJulioQuedaFueraDeLasVentanas() {
-        for (int dia : List.of(1, 15, 31)) {
-            LocalDate fecha = LocalDate.of(2026, 7, dia);
-            assertFalse(Periodo.isPeriodStart(fecha));
-            assertFalse(Periodo.isMidPeriod(fecha));
-            assertFalse(Periodo.isPeriodEnd(fecha));
+    void testLasVentanasNoSeTraslapan() {
+        LocalDate fecha = LocalDate.of(2026, 1, 1);
+        while (fecha.getYear() == 2026) {
+            int ventanasActivas = 0;
+            if (Periodo.isPeriodStart(fecha)) {
+                ventanasActivas++;
+            }
+            if (Periodo.isMidPeriod(fecha)) {
+                ventanasActivas++;
+            }
+            if (Periodo.isPeriodEnd(fecha)) {
+                ventanasActivas++;
+            }
+            assertTrue(ventanasActivas <= 1, "Ventanas traslapadas el " + fecha);
+            fecha = fecha.plusDays(1);
         }
+        // El cierre del primer periodo termina justo antes del inicio del segundo
+        assertTrue(Periodo.isPeriodEnd(LocalDate.of(2026, 7, 31)));
         assertTrue(Periodo.isPeriodStart(LocalDate.of(2026, 8, 1)));
     }
 

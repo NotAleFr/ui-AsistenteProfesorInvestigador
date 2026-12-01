@@ -89,12 +89,27 @@ CREATE TABLE Documento (
         ON UPDATE CASCADE ON DELETE CASCADE
 ) STRICT;
 
+-- Estado: BORRADOR (RF-07), ACTIVO en Seguimiento (RF-08), ARCHIVADO (compatibilidad).
+-- Debe coincidir con DatabaseMigrator (v2).
 CREATE TABLE PlanAcademico (
-    IdPlanAcademico INTEGER PRIMARY KEY AUTOINCREMENT,
-    NombrePlan      TEXT NOT NULL,
-    AnioPlan        INTEGER NOT NULL,
-    PeriodoPlan     TEXT NOT NULL,
-    Activo          INTEGER NOT NULL DEFAULT 0 CHECK (Activo IN (0, 1))  -- 0 = borrador (RF-07), 1 = en Seguimiento (RF-08)
+    IdPlanAcademico   INTEGER PRIMARY KEY AUTOINCREMENT,
+    NombrePlan        TEXT NOT NULL,
+    AnioPlan          INTEGER NOT NULL,
+    PeriodoPlan       TEXT NOT NULL,
+    Estado            TEXT NOT NULL DEFAULT 'BORRADOR' CHECK (Estado IN ('BORRADOR', 'ACTIVO', 'ARCHIVADO')),
+    IdPlanOrigen      INTEGER REFERENCES PlanAcademico (IdPlanAcademico) ON DELETE SET NULL,
+    FechaCreacion     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FechaModificacion TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+) STRICT;
+
+-- Acreditaciones válidas por tipo de actividad (RF-27). Un tipo sin filas no usa acreditación
+-- y los reportes muestran "N/A". Debe coincidir con DatabaseMigrator (v3).
+CREATE TABLE TipoAcreditacionPermitida (
+    IdTipoEvidencia INTEGER NOT NULL,
+    IdAcreditacion  INTEGER NOT NULL,
+    PRIMARY KEY (IdTipoEvidencia, IdAcreditacion),
+    FOREIGN KEY (IdTipoEvidencia) REFERENCES TipoEvidencia (IdTipoEvidencia) ON DELETE CASCADE,
+    FOREIGN KEY (IdAcreditacion)  REFERENCES Acreditacion  (IdAcreditacion)  ON DELETE CASCADE
 ) STRICT;
 
 CREATE TABLE Alertas (
@@ -112,6 +127,7 @@ CREATE INDEX idx_evidencia_estatus       ON Evidencia (IdEstatus);
 CREATE INDEX idx_evidencia_acreditacion  ON Evidencia (IdAcreditacion);
 CREATE INDEX idx_evidencia_plan          ON Evidencia (IdPlanAcademico);
 CREATE INDEX idx_documento_evidencia     ON Documento (IdEvidencia);
+CREATE INDEX idx_planacademico_origen   ON PlanAcademico (IdPlanOrigen);
 
 -- ---------- Trigger: actualizar FechaModificacion ----------
 
@@ -124,3 +140,57 @@ BEGIN
        SET FechaModificacion = CURRENT_TIMESTAMP
      WHERE IdEvidencia = NEW.IdEvidencia;
 END;
+
+CREATE TRIGGER trg_planacademico_fecha_modificacion
+AFTER UPDATE OF NombrePlan, AnioPlan, PeriodoPlan, Estado, IdPlanOrigen, FechaCreacion ON PlanAcademico
+FOR EACH ROW
+WHEN NEW.FechaModificacion = OLD.FechaModificacion
+BEGIN
+    UPDATE PlanAcademico
+       SET FechaModificacion = CURRENT_TIMESTAMP
+     WHERE IdPlanAcademico = NEW.IdPlanAcademico;
+END;
+
+-- Agregar, editar, mover o borrar registros también modifica el plan
+CREATE TRIGGER trg_evidencia_insert_plan_modificacion
+AFTER INSERT ON Evidencia
+FOR EACH ROW
+BEGIN
+    UPDATE PlanAcademico
+       SET FechaModificacion = CURRENT_TIMESTAMP
+     WHERE IdPlanAcademico = NEW.IdPlanAcademico;
+END;
+
+CREATE TRIGGER trg_evidencia_update_plan_modificacion
+AFTER UPDATE ON Evidencia
+FOR EACH ROW
+BEGIN
+    UPDATE PlanAcademico
+       SET FechaModificacion = CURRENT_TIMESTAMP
+     WHERE IdPlanAcademico IN (OLD.IdPlanAcademico, NEW.IdPlanAcademico);
+END;
+
+CREATE TRIGGER trg_evidencia_delete_plan_modificacion
+AFTER DELETE ON Evidencia
+FOR EACH ROW
+BEGIN
+    UPDATE PlanAcademico
+       SET FechaModificacion = CURRENT_TIMESTAMP
+     WHERE IdPlanAcademico = OLD.IdPlanAcademico;
+END;
+
+-- ---------- Versión del esquema (DatabaseMigrator) ----------
+
+CREATE TABLE Usuario (
+    IdUsuario            INTEGER PRIMARY KEY CHECK (IdUsuario = 1),
+    NombreCompleto       TEXT NOT NULL,
+    NombreUsuario        TEXT NOT NULL,
+    PasswordHash         TEXT NOT NULL,
+    PasswordSalt         TEXT NOT NULL,
+    PasswordIterations   INTEGER NOT NULL DEFAULT 210000,
+    RecoveryCodeHash     TEXT NOT NULL,
+    RecoveryCodeSalt     TEXT NOT NULL,
+    FechaCreacion        TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+) STRICT;
+
+PRAGMA user_version = 5;
