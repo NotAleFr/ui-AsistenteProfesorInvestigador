@@ -1,6 +1,7 @@
 package mx.unison.assistant.ui.frame;
 
 import java.awt.*;
+import java.sql.SQLException;
 import javax.swing.*;
 
 import mx.unison.assistant.model.AlertaItem;
@@ -42,7 +43,8 @@ public class MainWindow {
         content.add(reportesView, Section.REPORTS.name());
         content.add(ajustesView, Section.SETTINGS.name());
 
-        sidebar = new Sidebar(section -> showSection(section), () -> toggleAlerts());
+        sidebar = new Sidebar(this::showSection, this::toggleAlerts);
+        refreshAcademicName();
         alertasPanel = new AlertasPanel(
             services,
             () -> toggleAlerts(),
@@ -63,6 +65,7 @@ public class MainWindow {
             alertasPanel.refresh();
         });
         ajustesView.setOnDataChanged(() -> {
+            refreshAcademicName();
             planView.reload();
             seguimientoView.reload();
             reportesView.reload();
@@ -79,6 +82,15 @@ public class MainWindow {
         frame.setSize(1280, 720);
         frame.setMinimumSize(new Dimension(1024, 640));
         frame.setLocationRelativeTo(null);
+    }
+
+    private void refreshAcademicName() {
+        try {
+            sidebar.setAcademicName(services.auth.getAcademicName());
+        } catch (SQLException failure) {
+            JOptionPane.showMessageDialog(frame, "No se pudo cargar el nombre de la cuenta local.", "Cuenta local",
+                    JOptionPane.ERROR_MESSAGE);
+        }
     }
 
     private void layoutCenterLayers() {

@@ -35,6 +35,9 @@ public class Evidencia {
     private String nombreEstatus;
     private String nombreAcreditacion;
     private boolean planActivo;
+    private String nombrePlan;
+    // Falso si el tipo no tiene acreditaciones permitidas (RF-27): se oculta y en reportes sale "N/A"
+    private boolean aplicaAcreditacion = true;
     private List<Documento> documentos = new ArrayList<>();
 
     public Evidencia() {
@@ -222,5 +225,21 @@ public class Evidencia {
 
     public void setDocumentos(List<Documento> documentos) {
         this.documentos = documentos;
+    }
+
+    public String getNombrePlan() {
+        return nombrePlan;
+    }
+
+    public void setNombrePlan(String nombrePlan) {
+        this.nombrePlan = nombrePlan;
+    }
+
+    public boolean isAplicaAcreditacion() {
+        return aplicaAcreditacion;
+    }
+
+    public void setAplicaAcreditacion(boolean aplicaAcreditacion) {
+        this.aplicaAcreditacion = aplicaAcreditacion;
     }
 }

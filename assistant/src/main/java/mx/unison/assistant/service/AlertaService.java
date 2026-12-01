@@ -33,6 +33,10 @@ public class AlertaService {
         this.alertaDAO = alertaDAO;
     }
 
+    public void clearReadKeys() {
+        readAlertKeys.clear();
+    }
+
     public void markAlertAsRead(String alertKey) {
         if (alertKey != null && !alertKey.isBlank()) {
             readAlertKeys.add(alertKey);

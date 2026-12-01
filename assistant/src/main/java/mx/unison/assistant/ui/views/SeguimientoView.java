@@ -10,7 +10,9 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
@@ -20,26 +22,36 @@ import javax.swing.event.DocumentListener;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 
+import mx.unison.assistant.model.ConcentradoOptions;
 import mx.unison.assistant.model.Documento;
 import mx.unison.assistant.model.Evidencia;
 import mx.unison.assistant.model.Fechas;
 import mx.unison.assistant.model.Periodo;
+import mx.unison.assistant.model.PlanAcademico;
 import mx.unison.assistant.service.AppServices;
 import mx.unison.assistant.service.EvidenciaService.ResumenIndicadores;
 import mx.unison.assistant.ui.common.ConcentradoExport;
 import mx.unison.assistant.ui.common.PageHeader;
 import mx.unison.assistant.ui.common.StatsBar;
 import mx.unison.assistant.ui.common.StatusBadge;
+import mx.unison.assistant.ui.common.TableCopySupport;
 import mx.unison.assistant.ui.common.Ui;
+import mx.unison.assistant.ui.dialogs.ExportarConcentradoDialog;
 import mx.unison.assistant.ui.dialogs.SeguimientoDialog;
 
+// Seguimiento en dos niveles: primero los planes activos y luego las evidencias del plan elegido
 public class SeguimientoView extends JPanel {
 
+    static final String PLANS_OVERVIEW = "PLANS_OVERVIEW";
+    static final String PLAN_TRACKING = "PLAN_TRACKING";
+    static final String ALL_PLANS_TITLE = "Todos los planes activos";
     private static final String TABLE_CARD = "TABLE";
     private static final String EMPTY_CARD = "EMPTY";
     private static final String NO_SCORE = "—";
     private static final int SCORE_COLUMN = 5;
     private static final int TABLE_MIN_FIT_WIDTH = 820;
+    static final String INACTIVE_PLAN_NOTICE = "La evidencia seleccionada ya no pertenece a un plan activo. "
+            + "Se actualizará la vista.";
 
     final AppServices services;
 
@@ -63,18 +75,33 @@ public class SeguimientoView extends JPanel {
     Runnable onDataChanged;
     JButton generateSummaryButton;
 
+    CardLayout levelCards = new CardLayout();
+    String currentLevel = PLANS_OVERVIEW;
+    List<PlanAcademico> activePlans = new ArrayList<>();
+    // Versión de cada plan dentro de su linaje (RF-10)
+    Map<Integer, Integer> planVersions = new HashMap<>();
+    // Plan cuyas evidencias se muestran; null es "Todos". Sirve para saber si Filtros cambió de plan
+    Integer shownPlanId = null;
+    JComboBox<String> overviewYearCombo = new JComboBox<>();
+    boolean updatingOverviewYears = false;
+    // true cuando el usuario ya eligió un año en la vista de planes
+    boolean overviewYearChosenByUser = false;
+    private static final int CARD_GAP = 16;
+    private static final int MIN_CARD_WIDTH = 320;
+    JPanel planCardsPanel = new JPanel(new GridLayout(0, 2, CARD_GAP, CARD_GAP));
+    JLabel trackingTitleLabel = new JLabel(ALL_PLANS_TITLE);
+    JButton overviewSummaryButton;
+
     public SeguimientoView(AppServices services) {
         this.services = services;
 
-        setLayout(new BorderLayout());
+        setLayout(levelCards);
         setBackground(Color.WHITE);
 
         JPanel mainArea = new JPanel(new BorderLayout());
         Ui.applyViewStyle(mainArea);
 
-        PageHeader header = new PageHeader("Seguimiento de evidencias");
-        generateSummaryButton = Ui.primaryButton("Generar Concentrado", () -> onGenerateSummary());
-        header.addAction(generateSummaryButton);
+        JPanel header = createTrackingHeader();
 
         // Toolbar, StatsBar y pestañas en filas separadas para que no se encimen al abrir Filtros a 1024 px
         JPanel controls = new JPanel();
@@ -99,15 +126,310 @@ public class SeguimientoView extends JPanel {
         filtrosPanel = new FiltrosPanel(services, () -> onSideFiltersChanged(), () -> onSideFiltersChanged());
         filtrosPanel.setVisible(false);
 
-        add(mainArea, BorderLayout.CENTER);
-        add(filtrosPanel, BorderLayout.EAST);
+        JPanel trackingPanel = new JPanel(new BorderLayout());
+        trackingPanel.add(mainArea, BorderLayout.CENTER);
+        trackingPanel.add(filtrosPanel, BorderLayout.EAST);
+
+        add(createPlansOverview(), PLANS_OVERVIEW);
+        add(trackingPanel, PLAN_TRACKING);
+        showLevel(PLANS_OVERVIEW);
 
         reload();
     }
 
-    private void loadYears(boolean useDefaultSelection) {
-        String previousYear = useDefaultSelection ? null : (String) yearCombo.getSelectedItem();
-        int currentCalendarYear = Periodo.yearOf(Periodo.current());
+    // Encabezado del segundo nivel: regreso a los planes, nombre del plan y exportación
+    private JPanel createTrackingHeader() {
+        JPanel header = new JPanel(new BorderLayout(0, 6));
+        header.setOpaque(false);
+        header.setBorder(BorderFactory.createEmptyBorder(0, 0, UIManager.getInt("PageHeader.bottomGap"), 0));
+
+        JPanel backRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        backRow.setOpaque(false);
+        backRow.add(Ui.linkButton("← Planes activos", () -> showPlansOverview()));
+
+        trackingTitleLabel.putClientProperty("FlatLaf.styleClass", "h1");
+        generateSummaryButton = Ui.primaryButton("Exportar concentrado", () -> onGenerateSummary());
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        actions.setOpaque(false);
+        actions.add(generateSummaryButton);
+
+        JPanel titleRow = new JPanel(new BorderLayout(12, 0));
+        titleRow.setOpaque(false);
+        titleRow.add(trackingTitleLabel, BorderLayout.CENTER);
+        titleRow.add(actions, BorderLayout.EAST);
+
+        header.add(backRow, BorderLayout.NORTH);
+        header.add(titleRow, BorderLayout.CENTER);
+        return header;
+    }
+
+    // Primer nivel: tarjetas de los planes activos del año elegido
+    private JPanel createPlansOverview() {
+        JPanel overview = new JPanel(new BorderLayout());
+        Ui.applyViewStyle(overview);
+
+        PageHeader header = new PageHeader("Seguimiento de evidencias");
+        overviewSummaryButton = Ui.secondaryButton("Exportar concentrado", () -> onGenerateOverviewSummary());
+        header.addAction(overviewSummaryButton);
+
+        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        toolbar.setOpaque(false);
+        JLabel yearLabel = new JLabel("Año:");
+        yearLabel.setForeground(UIManager.getColor("Text.secondaryForeground"));
+        TableCopySupport.install(overviewYearCombo);
+        overviewYearCombo.setPreferredSize(new Dimension(84, 34));
+        overviewYearCombo.addActionListener(e -> {
+            if (!updatingOverviewYears) {
+                overviewYearChosenByUser = true;
+                rebuildPlanCards();
+            }
+        });
+        toolbar.add(yearLabel);
+        toolbar.add(overviewYearCombo);
+
+        JPanel north = new JPanel(new BorderLayout());
+        north.setOpaque(false);
+        north.add(header, BorderLayout.NORTH);
+        north.add(toolbar, BorderLayout.CENTER);
+
+        planCardsPanel.setOpaque(false);
+        JPanel cardsWrapper = createWrappingCardsContainer();
+        cardsWrapper.add(planCardsPanel, BorderLayout.NORTH);
+        JScrollPane cardsScroll = new JScrollPane(cardsWrapper);
+        cardsScroll.setBorder(null);
+        cardsScroll.setOpaque(false);
+        cardsScroll.getViewport().setOpaque(false);
+        cardsScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        cardsScroll.getViewport().addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentResized(java.awt.event.ComponentEvent e) {
+                updatePlanCardsColumns(cardsScroll.getViewport().getWidth());
+            }
+        });
+
+        overview.add(north, BorderLayout.NORTH);
+        overview.add(cardsScroll, BorderLayout.CENTER);
+        return overview;
+    }
+
+    private JPanel createWrappingCardsContainer() {
+        JPanel wrapper = new ScrollableWidthPanel();
+        wrapper.setOpaque(false);
+        wrapper.setBorder(BorderFactory.createEmptyBorder(12, 0, 12, 0));
+        return wrapper;
+    }
+
+    private void updatePlanCardsColumns(int viewportWidth) {
+        if (viewportWidth <= 0) {
+            return;
+        }
+        int columns = Math.max(1, (viewportWidth + CARD_GAP) / (MIN_CARD_WIDTH + CARD_GAP));
+        GridLayout layout = (GridLayout) planCardsPanel.getLayout();
+        if (layout.getColumns() != columns) {
+            layout.setColumns(columns);
+            planCardsPanel.revalidate();
+            planCardsPanel.repaint();
+        }
+    }
+
+    private static final class ScrollableWidthPanel extends JPanel implements Scrollable {
+        ScrollableWidthPanel() {
+            super(new BorderLayout());
+        }
+
+        @Override
+        public Dimension getPreferredScrollableViewportSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return 24;
+        }
+
+        @Override
+        public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return Math.max(visibleRect.height - 24, 24);
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+            return true;
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportHeight() {
+            return false;
+        }
+    }
+
+    // Muestra todos los planes activos del año elegido.
+    void rebuildPlanCards() {
+        planCardsPanel.removeAll();
+        String year = getOverviewYear();
+
+        List<Evidencia> yearRows = new ArrayList<>();
+        for (Evidencia item : allRows) {
+            if (item.getPeriodo() != null && item.getPeriodo().startsWith(year + "-")) {
+                yearRows.add(item);
+            }
+        }
+        planCardsPanel.add(createPlanCard(ALL_PLANS_TITLE, "Evidencias de " + year, yearRows, null));
+
+        for (PlanAcademico plan : activePlans) {
+            if (String.valueOf(plan.getAnioPlan()).equals(year)) {
+                int planId = plan.getIdPlanAcademico();
+                String subtitle = planSubtitle(plan, planVersions.get(planId));
+                planCardsPanel.add(createPlanCard(plan.getNombrePlan(), subtitle, rowsOfPlan(planId), planId));
+            }
+        }
+
+        planCardsPanel.revalidate();
+        planCardsPanel.repaint();
+    }
+
+    // "Periodo 2026-2 · v2": la versión sale del linaje, no del nombre del plan (RF-10)
+    static String planSubtitle(PlanAcademico plan, Integer version) {
+        String subtitle = "Periodo " + plan.getPeriodoPlan();
+        if (version != null) {
+            subtitle += " · v" + version;
+        }
+        return subtitle;
+    }
+
+    private JButton createPlanCard(String title, String subtitle, List<Evidencia> rows, Integer planId) {
+        ResumenIndicadores resumen = services.evidencias.countByStatus(rows);
+        JButton card = Ui.button("", "planCard", () -> showPlanTracking(planId));
+        card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
+        card.setToolTipText(title);
+
+        JLabel titleLabel = new JLabel(title);
+        titleLabel.putClientProperty("FlatLaf.style", "font: bold +2");
+        JLabel subtitleLabel = new JLabel(subtitle);
+        subtitleLabel.setForeground(UIManager.getColor("Text.secondaryForeground"));
+        JLabel countsLabel = new JLabel(resumen.total() + " evidencias · " + resumen.entregadas() + " entregadas · "
+            + resumen.enProceso() + " en proceso · " + resumen.pendientes() + " pendientes");
+        countsLabel.setForeground(UIManager.getColor("Text.secondaryForeground"));
+
+        card.add(titleLabel);
+        card.add(Box.createVerticalStrut(4));
+        card.add(subtitleLabel);
+        card.add(Box.createVerticalStrut(12));
+        card.add(countsLabel);
+        return card;
+    }
+
+    private void showLevel(String level) {
+        currentLevel = level;
+        levelCards.show(this, level);
+    }
+
+    public void showPlansOverview() {
+        rebuildPlanCards();
+        showLevel(PLANS_OVERVIEW);
+    }
+
+    // Abre el segundo nivel con las evidencias de un plan; null muestra todos los planes activos
+    public void showPlanTracking(Integer planId) {
+        filtrosPanel.setSelectedPlan(planId);
+        selectedSemesterKey = null;
+        if (filtrosPanel.getAppliedPlanId() == null) {
+            // "Todos" se queda en el año que estaba elegido en la vista de planes
+            periodChosenByUser = true;
+            selectTrackingYear(getOverviewYear());
+        } else {
+            selectDefaultPeriodOfPlan();
+        }
+        refreshTrackingPeriod();
+        updateTrackingTitle();
+        showLevel(PLAN_TRACKING);
+    }
+
+    // Un plan abre en el año y semestre donde tiene evidencias; sin evidencias, en el periodo del plan.
+    // Se usa igual al abrir su tarjeta y al elegirlo en Filtros
+    private void selectDefaultPeriodOfPlan() {
+        periodChosenByUser = false;
+        selectedSemesterKey = null;
+        loadYears(true);
+        PlanAcademico plan = findActivePlan(filtrosPanel.getAppliedPlanId());
+        if (plan != null && rowsOfSelectedPlan().isEmpty() && Periodo.isValid(plan.getPeriodoPlan())) {
+            selectTrackingYear(String.valueOf(plan.getAnioPlan()));
+            selectedSemesterKey = plan.getPeriodoPlan();
+        }
+    }
+
+    private PlanAcademico findActivePlan(Integer planId) {
+        if (planId == null) {
+            return null;
+        }
+        for (PlanAcademico plan : activePlans) {
+            if (plan.getIdPlanAcademico() == planId) {
+                return plan;
+            }
+        }
+        return null;
+    }
+
+    // Lleva el segundo nivel al año y semestre de un periodo, por ejemplo al abrir una evidencia desde Alertas
+    private void focusPeriod(String period) {
+        if (!Periodo.isValid(period)) {
+            return;
+        }
+        periodChosenByUser = true;
+        selectTrackingYear(String.valueOf(Periodo.yearOf(period)));
+        selectedSemesterKey = period;
+        refreshTrackingPeriod();
+    }
+
+    private void selectTrackingYear(String year) {
+        updatingYears = true;
+        try {
+            yearCombo.setSelectedItem(year);
+        } finally {
+            updatingYears = false;
+        }
+    }
+
+    // Pestañas, periodo de Filtros y tabla según el año del segundo nivel
+    private void refreshTrackingPeriod() {
+        refreshFilterPeriodsForSelectedYear();
+        rebuildSemesterTabs();
+        filtrosPanel.setSelectedPeriod(selectedSemesterKey);
+        applyFilter();
+    }
+
+    private void updateTrackingTitle() {
+        String title = ALL_PLANS_TITLE;
+        shownPlanId = filtrosPanel.getAppliedPlanId();
+        PlanAcademico plan = findActivePlan(shownPlanId);
+        if (plan != null) {
+            title = plan.getNombrePlan();
+        }
+        trackingTitleLabel.setText(title);
+        trackingTitleLabel.setToolTipText(title);
+    }
+
+    // Evidencias del plan elegido en Filtros, o todas si es "Todos"
+    List<Evidencia> rowsOfSelectedPlan() {
+        Integer planId = filtrosPanel.getAppliedPlanId();
+        if (planId == null) {
+            return allRows;
+        }
+        return rowsOfPlan(planId);
+    }
+
+    private List<Evidencia> rowsOfPlan(int planId) {
+        List<Evidencia> rows = new ArrayList<>();
+        for (Evidencia item : allRows) {
+            if (item.getIdPlanAcademico() == planId) {
+                rows.add(item);
+            }
+        }
+        return rows;
+    }
+
+    // Años de los últimos periodos, de las evidencias y de los planes activos
+    private Set<Integer> collectYears() {
         Set<Integer> years = new TreeSet<>(Collections.reverseOrder());
         years.addAll(Periodo.recentYears());
         for (Evidencia item : allRows) {
@@ -115,8 +437,64 @@ public class SeguimientoView extends JPanel {
                 years.add(item.getAnio());
             }
         }
+        for (PlanAcademico plan : activePlans) {
+            if (plan.getAnioPlan() > 0) {
+                years.add(plan.getAnioPlan());
+            }
+        }
+        return years;
+    }
 
-        String targetYear = resolveSelectedYear(previousYear, allRows, years, currentCalendarYear);
+    private void loadOverviewYears() {
+        String previousYear = null;
+        if (overviewYearChosenByUser) {
+            previousYear = (String) overviewYearCombo.getSelectedItem();
+        }
+        Set<Integer> years = collectYears();
+        String targetYear = resolveSelectedYear(previousYear, allRows, years, Periodo.yearOf(Periodo.current()));
+        updatingOverviewYears = true;
+        try {
+            overviewYearCombo.removeAllItems();
+            for (Integer year : years) {
+                overviewYearCombo.addItem(String.valueOf(year));
+            }
+            overviewYearCombo.setSelectedItem(targetYear);
+        } finally {
+            updatingOverviewYears = false;
+        }
+    }
+
+    private String getOverviewYear() {
+        String selectedYear = (String) overviewYearCombo.getSelectedItem();
+        if (selectedYear == null || selectedYear.isBlank()) {
+            return String.valueOf(Periodo.yearOf(Periodo.current()));
+        }
+        return selectedYear;
+    }
+
+    private void loadActivePlans() {
+        activePlans = new ArrayList<>();
+        planVersions = new HashMap<>();
+        try {
+            List<PlanAcademico> regularPlans = services.planes.listPlans();
+            planVersions = PlanAcademico.versionNumbers(regularPlans);
+            for (PlanAcademico plan : regularPlans) {
+                if (plan.isActivo()) {
+                    activePlans.add(plan);
+                }
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+            JOptionPane.showMessageDialog(this, "No se pudieron cargar los planes activos.", "Error", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private void loadYears(boolean useDefaultSelection) {
+        String previousYear = useDefaultSelection ? null : (String) yearCombo.getSelectedItem();
+        int currentCalendarYear = Periodo.yearOf(Periodo.current());
+        Set<Integer> years = collectYears();
+
+        String targetYear = resolveSelectedYear(previousYear, rowsOfSelectedPlan(), years, currentCalendarYear);
         updatingYears = true;
         try {
             yearCombo.removeAllItems();
@@ -142,19 +520,30 @@ public class SeguimientoView extends JPanel {
             }
         }
 
-        int latestEligibleYear = -1;
+        // Primero el año actual, luego el pasado más reciente y al final el futuro más cercano con datos
+        int latestPastYear = -1;
+        int nearestFutureYear = -1;
         if (rows != null) {
             for (Evidencia item : rows) {
                 int itemYear = item.getAnio();
                 if (itemYear == currentCalendarYear) {
                     return String.valueOf(currentCalendarYear);
                 }
-                if (itemYear > 0 && itemYear < currentCalendarYear && itemYear > latestEligibleYear) {
-                    latestEligibleYear = itemYear;
+                if (itemYear > 0 && itemYear < currentCalendarYear && itemYear > latestPastYear) {
+                    latestPastYear = itemYear;
+                }
+                if (itemYear > currentCalendarYear && (nearestFutureYear < 0 || itemYear < nearestFutureYear)) {
+                    nearestFutureYear = itemYear;
                 }
             }
         }
-        return String.valueOf(latestEligibleYear > 0 ? latestEligibleYear : currentCalendarYear);
+        if (latestPastYear > 0) {
+            return String.valueOf(latestPastYear);
+        }
+        if (nearestFutureYear > 0) {
+            return String.valueOf(nearestFutureYear);
+        }
+        return String.valueOf(currentCalendarYear);
     }
 
     public void setOnDataChanged(Runnable onDataChanged) {
@@ -163,6 +552,11 @@ public class SeguimientoView extends JPanel {
 
     public void reload() {
         loadRows();
+        loadActivePlans();
+        filtrosPanel.setAvailablePlans(activePlans);
+        updateTrackingTitle();
+        loadOverviewYears();
+        rebuildPlanCards();
         if (allRows.isEmpty()) {
             periodChosenByUser = false;
         }
@@ -173,18 +567,23 @@ public class SeguimientoView extends JPanel {
         }
         loadYears(useDefaultSelection);
         filtrosPanel.reloadCatalog();
-        refreshFilterPeriodsForSelectedYear();
-        rebuildSemesterTabs();
-        filtrosPanel.setSelectedPeriod(selectedSemesterKey);
-        applyFilter();
+        refreshTrackingPeriod();
     }
 
     private void onSideFiltersChanged() {
         FiltrosPanel.FilterCriteria criteria = filtrosPanel.getAppliedFilter();
+        Integer appliedPlanId = filtrosPanel.getAppliedPlanId();
         if (!Objects.equals(criteria.period(), selectedSemesterKey)) {
             periodChosenByUser = true;
             selectedSemesterKey = criteria.period();
+        } else if (appliedPlanId != null && !appliedPlanId.equals(shownPlanId)) {
+            // Cambió el plan sin elegir periodo: se hace lo mismo que al abrir su tarjeta
+            selectDefaultPeriodOfPlan();
+            refreshTrackingPeriod();
+            updateTrackingTitle();
+            return;
         }
+        updateTrackingTitle();
         rebuildSemesterTabs();
         applyFilter();
     }
@@ -232,6 +631,7 @@ public class SeguimientoView extends JPanel {
 
         JLabel yearLabel = new JLabel("Año:");
         yearLabel.setForeground(UIManager.getColor("Text.secondaryForeground"));
+        TableCopySupport.install(yearCombo);
         yearCombo.setPreferredSize(new Dimension(84, 34));
         yearCombo.addActionListener(e -> {
             if (!updatingYears) {
@@ -279,7 +679,8 @@ public class SeguimientoView extends JPanel {
         String selectedYear = getSelectedYear();
 
         List<String> tabKeys = buildSemesterTabKeys(selectedYear);
-        selectedSemesterKey = resolveSelectedSemesterKey(selectedYear, selectedSemesterKey, allRows, Periodo.current());
+        selectedSemesterKey = resolveSelectedSemesterKey(
+            selectedYear, selectedSemesterKey, rowsOfSelectedPlan(), Periodo.current());
 
         ButtonGroup group = new ButtonGroup();
         for (String tabKey : tabKeys) {
@@ -372,6 +773,7 @@ public class SeguimientoView extends JPanel {
         table.getTableHeader().setReorderingAllowed(false);
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setDefaultRenderer(Object.class, Ui.tooltipCellRenderer());
+        TableCopySupport.install(table);
 
         int[] widths = { 190, 95, 180, 70, 90, 65, 105, 105, 130 };
         for (int i = 0; i < widths.length; i++) {
@@ -418,6 +820,10 @@ public class SeguimientoView extends JPanel {
         table.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
+                // Abre el seguimiento con doble clic izquierdo.
+                if (!SwingUtilities.isLeftMouseButton(e)) {
+                    return;
+                }
                 int row = table.rowAtPoint(e.getPoint());
                 int viewCol = table.columnAtPoint(e.getPoint());
                 int modelCol = viewCol >= 0 ? table.convertColumnIndexToModel(viewCol) : -1;
@@ -509,7 +915,7 @@ public class SeguimientoView extends JPanel {
         FiltrosPanel.FilterCriteria criteria = filtrosPanel.getAppliedFilter();
 
         List<Evidencia> filtered = new ArrayList<>();
-        for (Evidencia item : allRows) {
+        for (Evidencia item : rowsOfSelectedPlan()) {
             if (matchesFilters(item, query, toolbarYear, criteria)) {
                 filtered.add(item);
             }
@@ -617,6 +1023,15 @@ public class SeguimientoView extends JPanel {
                 reload();
                 return;
             }
+            // Solo se da seguimiento a evidencias de planes activos (RF-08)
+            if (!targetEvidence.isPlanActivo()) {
+                showInactivePlanNotice();
+                reload();
+                return;
+            }
+            // Se abre dentro de su plan y su semestre, para verla en la tabla al cerrar el diálogo
+            showPlanTracking(targetEvidence.getIdPlanAcademico());
+            focusPeriod(targetEvidence.getPeriodo());
             openTrackingDialog(targetEvidence);
         } catch (SQLException e) {
             e.printStackTrace();
@@ -624,7 +1039,11 @@ public class SeguimientoView extends JPanel {
         }
     }
 
-    private void openTrackingDialog(Evidencia item) {
+    void showInactivePlanNotice() {
+        Ui.info(this, "Aviso", INACTIVE_PLAN_NOTICE);
+    }
+
+    void openTrackingDialog(Evidencia item) {
         SeguimientoDialog dialog = new SeguimientoDialog(SwingUtilities.getWindowAncestor(this), services);
         dialog.fill(item);
         dialog.setVisible(true);
@@ -637,47 +1056,41 @@ public class SeguimientoView extends JPanel {
         }
     }
 
-    // Concentrado del periodo (RF-16): un PDF con las evidencias entregadas del semestre seleccionado
-    // y un ZIP con sus adjuntos
     public void onGenerateSummary() {
-        String period = selectedSemesterKey;
-        if (period == null || period.isBlank() || FiltrosPanel.ALL.equals(period)) {
-            Ui.info(this, "Generar Concentrado", "Selecciona un semestre para generar su concentrado.");
+        String period = Periodo.isValid(selectedSemesterKey) ? selectedSemesterKey
+                : resolveSelectedSemesterKey(getSelectedYear(), null, rowsOfSelectedPlan(), Periodo.current());
+        exportSummary(period, filtrosPanel.getAppliedPlanId());
+    }
+
+    // Desde la vista de planes se exporta el semestre con evidencias del año elegido
+    void onGenerateOverviewSummary() {
+        String year = getOverviewYear();
+        exportSummary(resolveSelectedSemesterKey(year, null, allRows, Periodo.current()), null);
+    }
+
+    private void exportSummary(String period, Integer planId) {
+        ExportarConcentradoDialog dialog = new ExportarConcentradoDialog(
+                SwingUtilities.getWindowAncestor(this), activePlans, allRows, period, planId);
+        dialog.setVisible(true);
+        ConcentradoOptions options = dialog.getOptions();
+        if (options == null) {
             return;
         }
 
-        List<Evidencia> deliveredEvidences;
-        try {
-            deliveredEvidences = services.reportes.getPeriodSummary(period);
-        } catch (SQLException e) {
-            e.printStackTrace();
-            JOptionPane.showMessageDialog(this,
-                "No se pudieron cargar las evidencias del periodo " + period + ". Intenta de nuevo.",
-                "Error", JOptionPane.ERROR_MESSAGE);
-            return;
-        }
-        if (deliveredEvidences.isEmpty()) {
-            boolean proceed = Ui.confirm(
-                this,
-                "El concentrado del periodo " + period + " está vacío: no hay evidencias en estatus \"Entregado\".\n"
-                    + "¿Deseas exportarlo de todos modos?"
-            );
-            if (!proceed) {
-                return;
-            }
-        }
-
-        Path pdfPath = ConcentradoExport.askPdfDestination(
-            this, "Guardar concentrado del periodo (PDF + ZIP de adjuntos)", "concentrado_" + period + ".pdf");
-        if (pdfPath == null) {
+        boolean excel = dialog.isExcelSelected();
+        String suggestedFileName = services.reportes.suggestedSummaryFileName(dialog.getSelectedScopeName(), excel);
+        Path destination = ConcentradoExport.askDestination(services, this, "Guardar concentrado",
+                suggestedFileName, excel, options.includeAttachmentsZip());
+        if (destination == null) {
             return;
         }
 
         setSummaryRunning(true);
         ConcentradoExport.runInBackground(
             this,
-            "el concentrado del periodo " + period,
-            () -> services.reportes.exportPeriodSummary(period, pdfPath),
+            "el concentrado de evidencias",
+            () -> excel ? services.reportes.exportPeriodSummaryXlsx(options, destination)
+                    : services.reportes.exportPeriodSummary(options, destination),
             () -> setSummaryRunning(false)
         );
     }
@@ -685,6 +1098,7 @@ public class SeguimientoView extends JPanel {
     // Mientras se genera el concentrado no se puede iniciar otro
     private void setSummaryRunning(boolean running) {
         generateSummaryButton.setEnabled(!running);
+        overviewSummaryButton.setEnabled(!running);
         if (running) {
             setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
         } else {

@@ -12,8 +12,10 @@ import javax.swing.*;
 
 import mx.unison.assistant.model.Categoria;
 import mx.unison.assistant.model.Estatus;
+import mx.unison.assistant.model.PlanAcademico;
 import mx.unison.assistant.model.TipoEvidencia;
 import mx.unison.assistant.service.AppServices;
+import mx.unison.assistant.ui.common.TableCopySupport;
 import mx.unison.assistant.ui.common.Ui;
 
 // Panel lateral de filtros de Seguimiento (RF-11)
@@ -41,8 +43,25 @@ public class FiltrosPanel extends JPanel {
         }
     }
 
+    /**
+     * Opción del combo de planes. {@code planId} es null para "Todos", así un plan que se llame
+     * "Todos" no se confunde con la opción global. El combo muestra {@code label}.
+     */
+    public record PlanOption(Integer planId, String label) {
+        static final PlanOption ALL_PLANS = new PlanOption(null, ALL);
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
     final AppServices services;
 
+    // Plan académico activo; la primera opción es "Todos"
+    JComboBox<PlanOption> planCombo = new JComboBox<>();
+    // null significa "Todos los planes activos"
+    Integer appliedPlanId = null;
     JComboBox<String> periodCombo = new JComboBox<>();
     JComboBox<String> categoryCombo = new JComboBox<>();
     JComboBox<String> typeCombo = new JComboBox<>();
@@ -54,7 +73,7 @@ public class FiltrosPanel extends JPanel {
 
     // Categorías del catálogo, para encontrar el id de la que se elija en categoryCombo
     List<Categoria> categories = new ArrayList<>();
-    // true mientras reloadCatalog llena los combos, para que categoryCombo no recargue tipos a cada paso
+    // Evita recargar los tipos mientras se carga el catálogo.
     boolean loadingCatalog = false;
 
     FilterCriteria appliedCriteria = FilterCriteria.defaults();
@@ -66,10 +85,12 @@ public class FiltrosPanel extends JPanel {
         this.onApplyCallback = onApplyCallback;
         this.onClearCallback = onClearCallback;
 
-        // Los nombres de tipo son largos. Con un prototipo corto el panel no se ensancha
+        // Limita el ancho de los selectores con nombres largos.
         typeCombo.setPrototypeDisplayValue("Tipo seleccionado");
+        planCombo.setPrototypeDisplayValue(new PlanOption(null, "Plan seleccionado"));
 
-        // Cada combo empieza con "Todos" para que "Limpiar filtros" funcione aunque falle la carga del catálogo
+        // «Todos» permite limpiar los filtros si falla la carga del catálogo.
+        planCombo.addItem(PlanOption.ALL_PLANS);
         periodCombo.addItem(ALL);
         categoryCombo.addItem(ALL);
         typeCombo.addItem(ALL);
@@ -82,6 +103,11 @@ public class FiltrosPanel extends JPanel {
             }
         });
 
+        for (JComboBox<?> combo : List.of(planCombo, periodCombo, categoryCombo, typeCombo, statusCombo,
+                fileCountCombo, fileTypeCombo)) {
+            TableCopySupport.install(combo);
+        }
+        TableCopySupport.makeCopyable(maxScoreField);
         reloadCatalog();
 
         setLayout(new BorderLayout());
@@ -119,6 +145,7 @@ public class FiltrosPanel extends JPanel {
         maxScoreField.putClientProperty("JTextField.placeholderText", "Ej. 50");
 
         JPanel[] groups = {
+            Ui.field("Plan académico", planCombo),
             Ui.field("Periodo", periodCombo),
             Ui.field("Categoría", categoryCombo),
             Ui.field("Tipo de evidencia", typeCombo),
@@ -278,6 +305,40 @@ public class FiltrosPanel extends JPanel {
         }
     }
 
+    // Llena planCombo con los planes activos. Si el plan aplicado ya no está activo, vuelve a "Todos"
+    public void setAvailablePlans(List<PlanAcademico> plans) {
+        planCombo.removeAllItems();
+        planCombo.addItem(PlanOption.ALL_PLANS);
+        for (PlanAcademico plan : plans) {
+            planCombo.addItem(new PlanOption(plan.getIdPlanAcademico(), plan.getNombrePlan()));
+        }
+        setSelectedPlan(appliedPlanId);
+    }
+
+    // Selecciona y aplica un plan; null o un plan que no está en la lista dejan "Todos"
+    public void setSelectedPlan(Integer planId) {
+        int comboIndex = 0;
+        if (planId != null) {
+            for (int i = 1; i < planCombo.getItemCount(); i++) {
+                if (planId.equals(planCombo.getItemAt(i).planId())) {
+                    comboIndex = i;
+                }
+            }
+        }
+        planCombo.setSelectedIndex(comboIndex);
+        appliedPlanId = selectedPlanId();
+    }
+
+    public Integer getAppliedPlanId() {
+        return appliedPlanId;
+    }
+
+    // Id del plan elegido en planCombo, o null para "Todos"
+    private Integer selectedPlanId() {
+        PlanOption selected = (PlanOption) planCombo.getSelectedItem();
+        return selected != null ? selected.planId() : null;
+    }
+
     public void setSelectedPeriod(String period) {
         String targetPeriod = (period != null && containsItem(periodCombo, period)) ? period : ALL;
         periodCombo.setSelectedItem(targetPeriod);
@@ -293,6 +354,7 @@ public class FiltrosPanel extends JPanel {
             maxScoreField.requestFocusInWindow();
             return;
         }
+        appliedPlanId = selectedPlanId();
         appliedCriteria = new FilterCriteria(
             selectedOrDefault(periodCombo, ALL),
             selectedOrDefault(categoryCombo, ALL),
@@ -308,6 +370,8 @@ public class FiltrosPanel extends JPanel {
     }
 
     public void onClearAll() {
+        planCombo.setSelectedIndex(0);
+        appliedPlanId = null;
         periodCombo.setSelectedIndex(0);
         // Primero la categoría: así la lista de tipos vuelve a mostrar todos antes de elegir "Todos"
         categoryCombo.setSelectedIndex(0);
