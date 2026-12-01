@@ -1,8 +1,8 @@
 -- Datos de ejemplo para desarrollo. Se cargan solo al crear la BD con mvn exec:java (ver pom.xml).
 
-INSERT INTO PlanAcademico (IdPlanAcademico, NombrePlan, AnioPlan, PeriodoPlan, Activo) VALUES
-  (1, 'Plan 2026-2', 2026, '2026-2', 1),
-  (2, 'Plan 2026-1', 2026, '2026-1', 0);
+INSERT INTO PlanAcademico (IdPlanAcademico, NombrePlan, AnioPlan, PeriodoPlan, Estado) VALUES
+  (1, 'Plan 2026-2', 2026, '2026-2', 'ACTIVO'),
+  (2, 'Plan 2026-1', 2026, '2026-1', 'BORRADOR');
 
 INSERT INTO Evidencia (Titulo, Descripcion, Anio, Periodo, FechaInicio, FechaFinalizacion, IdTipoEvidencia, IdOpcion, IdEstatus, IdAcreditacion, IdPlanAcademico) VALUES
   ('Rediseño del plan de Ingeniería en Sistemas', 'Comisión del nuevo plan de estudios', 2026, '2026-2', '2026-08-15', '2026-12-31', 1, 1, 2, 1, 1),

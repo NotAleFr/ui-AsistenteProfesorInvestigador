@@ -1,6 +1,9 @@
 package mx.unison.assistant.model;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.format.ResolverStyle;
@@ -12,6 +15,7 @@ public class Fechas {
     // En modo STRICT el año se escribe "uuuu", no "yyyy"
     static final DateTimeFormatter SCREEN =
             DateTimeFormatter.ofPattern("dd/MM/uuuu").withResolverStyle(ResolverStyle.STRICT);
+    static final DateTimeFormatter SQLITE_TIMESTAMP = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss");
 
     public static String toScreen(String iso) {
         if (iso == null || iso.isBlank()) {
@@ -29,6 +33,22 @@ public class Fechas {
             return "";
         }
         return date.format(SCREEN);
+    }
+
+    // CURRENT_TIMESTAMP de SQLite ("2026-11-30 18:05:00", en UTC) a la fecha local en pantalla
+    public static String timestampToScreen(String utcTimestamp) {
+        if (utcTimestamp == null || utcTimestamp.isBlank()) {
+            return "";
+        }
+        try {
+            LocalDateTime utcDateTime = LocalDateTime.parse(utcTimestamp.trim(), SQLITE_TIMESTAMP);
+            LocalDate localDate = utcDateTime.atZone(ZoneOffset.UTC)
+                    .withZoneSameInstant(ZoneId.systemDefault())
+                    .toLocalDate();
+            return toScreen(localDate);
+        } catch (DateTimeParseException e) {
+            return utcTimestamp;
+        }
     }
 
     public static String toIso(String screen) {

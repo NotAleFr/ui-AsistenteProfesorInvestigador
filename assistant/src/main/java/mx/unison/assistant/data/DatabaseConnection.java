@@ -39,10 +39,6 @@ public class DatabaseConnection {
     private static final int BUSY_TIMEOUT_MS = 5000;
     private static final int MAX_BACKUPS = 3;
     private static final DateTimeFormatter BACKUP_TIMESTAMP = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS");
-    // Tablas de db_schema.sql que debe tener una base o un respaldo para considerarse completo
-    private static final List<String> REQUIRED_TABLES = List.of(
-            "Categoria", "TipoEvidencia", "Opcion", "Estatus", "Acreditacion",
-            "PlanAcademico", "Evidencia", "Documento", "Alertas");
     // mvn exec:java pone esta propiedad (ver pom.xml) para que la BD nueva traiga db_demo.sql
     public static final String DEMO_PROPERTY = "asistente.demo";
     private static String dbFilePath;
@@ -58,6 +54,10 @@ public class DatabaseConnection {
      */
     public static synchronized void setDbFilePath(String path) {
         dbFilePath = path;
+        resetInitialization();
+    }
+
+    public static synchronized void resetInitialization() {
         initializedPath = null;
     }
 
@@ -100,23 +100,26 @@ public class DatabaseConnection {
         config.setBusyTimeout(BUSY_TIMEOUT_MS);
         config.setSynchronous(SQLiteConfig.SynchronousMode.NORMAL);
         config.enforceForeignKeys(true);
+        // BEGIN IMMEDIATE reserva la escritura antes de leer dentro de la transacción.
+        config.setTransactionMode(SQLiteConfig.TransactionMode.IMMEDIATE);
         return DriverManager.getConnection("jdbc:sqlite:" + path, config.toProperties());
     }
 
     /**
-     * Verifica si la tabla {@code Categoria} existe; de lo contrario,
-     * ejecuta {@code db/db_schema.sql} y {@code db/db_data.sql} desde los recursos del proyecto.
+     * Si la base no tiene tablas, ejecuta {@code db/db_schema.sql} y {@code db/db_data.sql}.
+     * Si ya tiene, la migra a la última versión del esquema. Al final comprueba que quedó en esa versión.
      */
     private static void initializeDatabaseIfNeeded(Path path) throws SQLException {
         try (Connection conn = openConnection(path)) {
-            boolean needsSchema;
-            try (Statement stmt = conn.createStatement();
-                 ResultSet rs = stmt.executeQuery(
-                         "SELECT name FROM sqlite_master WHERE type='table' AND name='Categoria'")) {
-                needsSchema = !rs.next();
+            int schemaVersion = DatabaseMigrator.readSchemaVersion(conn);
+            if (schemaVersion > DatabaseMigrator.LATEST_SCHEMA_VERSION) {
+                throw new SQLException(DatabaseMigrator.NEWER_VERSION_MESSAGE);
+            }
+            if (schemaVersion < 0) {
+                throw new SQLException("La versión de esquema de la base de datos no es válida: " + schemaVersion);
             }
 
-            if (needsSchema) {
+            if (!hasAnyUserTable(conn)) {
                 // En una transacción: si algo falla, no queda una BD a medias que ya no se vuelva a crear
                 conn.setAutoCommit(false);
                 try {
@@ -130,6 +133,13 @@ public class DatabaseConnection {
                     conn.rollback();
                     throw e;
                 }
+            } else {
+                DatabaseMigrator.migrateIfNeeded(conn);
+            }
+            int finalVersion = DatabaseMigrator.readSchemaVersion(conn);
+            if (finalVersion != DatabaseMigrator.LATEST_SCHEMA_VERSION) {
+                throw new SQLException("La base de datos quedó en la versión de esquema " + finalVersion
+                        + " y se esperaba la " + DatabaseMigrator.LATEST_SCHEMA_VERSION + ".");
             }
         }
     }
@@ -141,6 +151,7 @@ public class DatabaseConnection {
                 + "y que tengas permisos de lectura y escritura."),
         DISK_FULL("No hay espacio suficiente en el disco. Libera espacio y vuelve a intentar."),
         CORRUPT("La base de datos está dañada. Restaura un respaldo si está disponible."),
+        NEWER_VERSION(DatabaseMigrator.NEWER_VERSION_MESSAGE),
         OTHER("No se pudo comprobar la base de datos. Revisa que la carpeta de datos esté disponible "
                 + "y vuelve a intentar.");
 
@@ -167,7 +178,20 @@ public class DatabaseConnection {
                 if (!passesQuickCheck(conn)) {
                     return new HealthResult(HealthStatus.CORRUPT, HealthStatus.CORRUPT.message, null);
                 }
+                int schemaVersion = DatabaseMigrator.readSchemaVersion(conn);
+                if (schemaVersion > DatabaseMigrator.LATEST_SCHEMA_VERSION) {
+                    return new HealthResult(HealthStatus.NEWER_VERSION, HealthStatus.NEWER_VERSION.message, null);
+                }
+                if (schemaVersion < 0) {
+                    return new HealthResult(HealthStatus.CORRUPT, HealthStatus.CORRUPT.message, null);
+                }
                 if (hasAnyUserTable(conn)) {
+                    // Comprueba el esquema antes de respaldar y migrar.
+                    if (!hasRequiredTables(conn, DatabaseMigrator.requiredTablesForVersion(schemaVersion))) {
+                        return new HealthResult(HealthStatus.CORRUPT, HealthStatus.CORRUPT.message, null);
+                    }
+                    // Valida el esquema actual después de migrar.
+                    DatabaseMigrator.migrateIfNeeded(conn);
                     HealthStatus status = passesIntegrityChecks(conn) ? HealthStatus.OK : HealthStatus.CORRUPT;
                     return new HealthResult(status, status.message, null);
                 }
@@ -238,9 +262,16 @@ public class DatabaseConnection {
         return false;
     }
 
-    // quick_check, todas las tablas de la aplicación y ninguna llave foránea rota
+    // quick_check, todas las tablas de la última versión y ninguna llave foránea rota
     private static boolean passesIntegrityChecks(Connection conn) throws SQLException {
-        return passesQuickCheck(conn) && hasRequiredTables(conn) && hasNoBrokenForeignKeys(conn);
+        return passesIntegrityChecks(conn, DatabaseMigrator.LATEST_SCHEMA_VERSION);
+    }
+
+    static boolean passesIntegrityChecks(Connection conn, int schemaVersion) throws SQLException {
+        return passesQuickCheck(conn)
+                && hasRequiredTables(conn, DatabaseMigrator.requiredTablesForVersion(schemaVersion))
+                && DatabaseMigrator.hasRequiredColumnsForVersion(conn, schemaVersion)
+                && hasNoBrokenForeignKeys(conn);
     }
 
     private static boolean passesQuickCheck(Connection conn) throws SQLException {
@@ -258,10 +289,10 @@ public class DatabaseConnection {
         }
     }
 
-    private static boolean hasRequiredTables(Connection conn) throws SQLException {
+    static boolean hasRequiredTables(Connection conn, List<String> requiredTables) throws SQLException {
         try (PreparedStatement stmt = conn.prepareStatement(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?")) {
-            for (String table : REQUIRED_TABLES) {
+            for (String table : requiredTables) {
                 stmt.setString(1, table);
                 try (ResultSet rs = stmt.executeQuery()) {
                     if (!rs.next()) {
@@ -271,6 +302,20 @@ public class DatabaseConnection {
             }
         }
         return true;
+    }
+
+    // Equivale a PRAGMA table_info, pero acepta el nombre de la tabla como parámetro
+    static boolean hasRequiredColumns(Connection conn, String table, List<String> requiredColumns) throws SQLException {
+        List<String> existingColumns = new ArrayList<>();
+        try (PreparedStatement stmt = conn.prepareStatement("SELECT name FROM pragma_table_info(?)")) {
+            stmt.setString(1, table);
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    existingColumns.add(rs.getString("name"));
+                }
+            }
+        }
+        return existingColumns.containsAll(requiredColumns);
     }
 
     private static boolean hasNoBrokenForeignKeys(Connection conn) throws SQLException {
@@ -320,20 +365,24 @@ public class DatabaseConnection {
     }
 
     public static synchronized List<Path> listBackups() throws IOException {
-        Path backupsDir = getBackupsDir();
-        if (Files.notExists(backupsDir)) {
-            return List.of();
+        List<Path> backups = listFiles(getBackupsDir(), "*.bak");
+        backups.sort(Comparator.comparing((Path file) -> file.getFileName().toString()).reversed());
+        return backups;
+    }
+
+    private static List<Path> listFiles(Path directory, String globPattern) throws IOException {
+        List<Path> files = new ArrayList<>();
+        if (Files.notExists(directory)) {
+            return files;
         }
-        List<Path> backups = new ArrayList<>();
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(backupsDir, "*.bak")) {
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory, globPattern)) {
             for (Path candidate : stream) {
                 if (Files.isRegularFile(candidate)) {
-                    backups.add(candidate);
+                    files.add(candidate);
                 }
             }
         }
-        backups.sort(Comparator.comparing((Path file) -> file.getFileName().toString()).reversed());
-        return backups;
+        return files;
     }
 
     public static synchronized boolean restoreLatestBackup() throws IOException {
@@ -379,7 +428,8 @@ public class DatabaseConnection {
         }
     }
 
-    private static boolean isValidBackup(Path backup) {
+    // El respaldo puede ser de una versión anterior; se valida con las tablas de su propia versión
+    static boolean isValidBackup(Path backup) {
         SQLiteConfig config = new SQLiteConfig();
         config.setReadOnly(true);
         config.setBusyTimeout(BUSY_TIMEOUT_MS);
@@ -388,17 +438,24 @@ public class DatabaseConnection {
                 return false;
             }
             try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + backup, config.toProperties())) {
-                return passesIntegrityChecks(conn);
+                int backupVersion = DatabaseMigrator.readSchemaVersion(conn);
+                if (!DatabaseMigrator.isSupportedVersion(backupVersion)) {
+                    return false;
+                }
+                return passesIntegrityChecks(conn, backupVersion);
             }
         } catch (IOException | SQLException e) {
             return false;
         }
     }
 
-    // Borra los respaldos .bak tras restablecer el sistema (RF-23) para no recuperar registros sin adjuntos
+    // Tras restablecer el sistema (RF-23) borra los respaldos .bak y las copias previas a migrar,
+    // para no recuperar registros cuyos adjuntos ya no existen
     public static synchronized void clearBackups() throws IOException {
+        List<Path> filesToDelete = new ArrayList<>(listBackups());
+        filesToDelete.addAll(listFiles(getBackupsDir(), DatabaseMigrator.PRE_MIGRATION_PREFIX + "*.db"));
         IOException firstFailure = null;
-        for (Path backupFile : listBackups()) {
+        for (Path backupFile : filesToDelete) {
             try {
                 Files.deleteIfExists(backupFile);
             } catch (IOException e) {
@@ -415,29 +472,34 @@ public class DatabaseConnection {
     }
 
     private static Path getBackupsDir() {
-        Path parent = Path.of(getDbFilePath()).getParent();
+        return backupsDirFor(Path.of(getDbFilePath()));
+    }
+
+    static Path backupsDirFor(Path dbFile) {
+        Path parent = dbFile.getParent();
         return parent == null ? Path.of("backups") : parent.resolve("backups");
     }
 
     /**
-     * Restaura únicamente las tablas normativas ({@code Categoria}, {@code TipoEvidencia},
-     * {@code Opcion}, {@code Estatus}, {@code Acreditacion}) a sus valores de fábrica (RF-22).
-     * Si alguna evidencia quedara apuntando a un catálogo que ya no existe, no se cambia nada.
+     * Restaura el catálogo PEDPD oficial ({@code Estatus}, {@code Acreditacion}, {@code Categoria},
+     * {@code TipoEvidencia}, {@code Opcion} y {@code TipoAcreditacionPermitida}) con UPSERT (RF-22).
+     * Las evidencias no se tocan. Los rubros personalizados que alguna evidencia usa se conservan
+     * (si ocupan una clave oficial se les agrega " (personalizado)"); los demás se eliminan.
      *
+     * @return rubros personalizados conservados por estar en uso; vacía si no quedó ninguno.
      * @throws SQLException si falla la restauración; en ese caso la BD queda como estaba.
      */
-    public static synchronized void restoreDefaultCatalog() throws SQLException {
+    public static synchronized List<String> restoreDefaultCatalog() throws SQLException {
+        DefaultCatalogRestorer restorer = DefaultCatalogRestorer.loadOfficialCatalog();
+        List<String> preservedCustomItems = new ArrayList<>();
         try (Connection conn = getConnection()) {
-            runWithoutForeignKeys(conn, () -> {
-                deleteAllRows(conn, "Opcion", "TipoEvidencia", "Categoria", "Estatus", "Acreditacion");
-                executeSqlScript(conn, "/db/db_data.sql");
-            });
+            runWithoutForeignKeys(conn, () -> preservedCustomItems.addAll(restorer.restoreInto(conn)));
         }
+        return preservedCustomItems;
     }
 
     /**
-     * Elimina toda la información registrada y deja la base de datos como recién instalada (RF-23).
-     * Los archivos adjuntos los borra {@code DocumentoService}, no esta clase.
+     * Elimina los datos y restaura el catálogo, conservando la cuenta local.
      *
      * @throws SQLException si falla la limpieza; en ese caso la BD queda como estaba.
      */
@@ -445,7 +507,7 @@ public class DatabaseConnection {
         try (Connection conn = getConnection()) {
             runWithoutForeignKeys(conn, () -> {
                 deleteAllRows(conn, "Alertas", "Documento", "Evidencia", "PlanAcademico",
-                        "Opcion", "TipoEvidencia", "Categoria", "Estatus", "Acreditacion");
+                        "TipoAcreditacionPermitida", "Opcion", "TipoEvidencia", "Categoria", "Estatus", "Acreditacion");
                 executeSqlScript(conn, "/db/db_data.sql");
             });
         }
@@ -500,7 +562,7 @@ public class DatabaseConnection {
      * Lee y ejecuta un archivo {@code .sql} ubicado en el classpath (por ejemplo {@code /db/db_schema.sql}).
      * Soporta bloques {@code BEGIN ... END;} de triggers sin partirlos prematuramente por punto y coma.
      */
-    private static void executeSqlScript(Connection conn, String resourcePath) throws SQLException {
+    static void executeSqlScript(Connection conn, String resourcePath) throws SQLException {
         InputStream in = DatabaseConnection.class.getResourceAsStream(resourcePath);
         if (in == null) {
             throw new SQLException("No se encontró el script SQL en recursos: " + resourcePath);

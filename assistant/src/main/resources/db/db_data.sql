@@ -364,4 +364,13 @@ INSERT INTO Opcion (IdOpcion, NombreOpcion, PuntajeOpcion, OrdenOpcion, IdTipoEv
   (248, 'Regional o local', 10, 3, 81),
   (249, 'Otra evidencia', 0, 1, 82);
 
+-- TipoAcreditacionPermitida (RF-27): debe coincidir con DatabaseMigrator.SEED_ALLOWED_ACCREDITATIONS.
+-- Los tipos editoriales de Productividad Docente y todos los de Investigación usan acreditación.
+INSERT OR IGNORE INTO TipoAcreditacionPermitida (IdTipoEvidencia, IdAcreditacion)
+SELECT t.IdTipoEvidencia, a.IdAcreditacion
+  FROM TipoEvidencia t, Acreditacion a
+ WHERE a.NombreAcreditacion IN ('Pendiente', 'En revisión', 'Aceptado', 'Publicado')
+   AND (t.ClaveTipoEvidencia IN ('I.1.1.6', 'I.1.1.8', 'I.1.1.9', 'I.1.1.10', 'I.1.1.11')
+        OR t.IdCategoria IN (SELECT IdCategoria FROM Categoria WHERE ClaveCategoria = 'I.2'));
+
 COMMIT;
