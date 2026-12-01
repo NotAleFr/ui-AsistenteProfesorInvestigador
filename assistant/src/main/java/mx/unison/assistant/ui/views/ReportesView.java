@@ -48,7 +48,7 @@ public class ReportesView extends JPanel {
         Ui.applyViewStyle(this);
 
         exportExcelButton = Ui.secondaryButton("Exportar Excel (.xlsx)", () -> onExportExcel());
-        exportAnnualButton = Ui.primaryButton("Exportar reporte anual", () -> onExport());
+        exportAnnualButton = Ui.primaryButton("Exportar reporte en PDF", () -> onExport());
 
         PageHeader header = new PageHeader("Reporte de evidencia anual");
         header.addAction(exportExcelButton);
