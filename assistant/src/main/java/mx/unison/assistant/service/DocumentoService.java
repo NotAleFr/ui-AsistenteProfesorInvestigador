@@ -8,6 +8,7 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.SQLException;
@@ -27,6 +28,8 @@ import mx.unison.assistant.model.Documento;
 public class DocumentoService {
 
     public static final String ROOT_ATTACHMENTS_DIR = AppPaths.ATTACHMENTS_DIRECTORY;
+    // Subcarpeta de "Otras evidencias" y de las categorías personalizadas (IS-3.3)
+    public static final String OTHER_CATEGORIES_FOLDER = "otros";
     private static final String ASIDE_FOLDER_SUFFIX = ".borrando";
 
     private static final Set<String> ALLOWED_EXTENSIONS = Set.of(
@@ -50,14 +53,14 @@ public class DocumentoService {
      *
      * @param sourceFile    archivo seleccionado por el usuario desde el sistema operativo.
      * @param idEvidencia   identificador de la evidencia destino.
-     * @param categoryName  nombre o clave de la categoría para determinar la subcarpeta (IS-3.3).
+     * @param categoryId   identificador de la categoría (IS-3.3).
      * @return entidad {@link Documento} persistida con su ID y huella SHA-256.
      * @throws IOException  si el archivo no existe, tiene extensión inválida o falla la copia en disco.
      * @throws SQLException si falla la inserción en la tabla {@code Documento}.
      */
-    public Documento attachDocument(File sourceFile, int idEvidencia, String categoryName)
+    public Documento attachDocument(File sourceFile, int idEvidencia, int categoryId)
             throws IOException, SQLException {
-        Documento doc = stageFile(sourceFile, idEvidencia, categoryName);
+        Documento doc = stageFile(sourceFile, idEvidencia, categoryId);
         try {
             documentoDAO.insert(doc);
         } catch (SQLException e) {
@@ -71,19 +74,15 @@ public class DocumentoService {
      * Valida y copia un archivo a su subcarpeta de categoría calculando SHA-256 y tamaño,
      * sin registrar todavía la fila en SQLite.
      */
-    public Documento stageFile(File sourceFile, int idEvidencia, String categoryName) throws IOException {
+    public Documento stageFile(File sourceFile, int idEvidencia, int categoryId) throws IOException {
         validate(sourceFile);
         String originalName = sourceFile.getName();
 
-        String categoryFolder = mapCategoryToFolder(categoryName);
+        String categoryFolder = mapCategoryToFolder(categoryId);
         Path targetDir = Paths.get(baseAttachmentsPath, categoryFolder);
         Files.createDirectories(targetDir);
 
-        // Prefijo con timestamp + 8 caracteres aleatorios: dos archivos con el mismo nombre
-        // adjuntados en el mismo milisegundo no chocan.
-        // Sin REPLACE_EXISTING: si aun así el nombre existe, la copia falla en vez de pisar otro adjunto.
-        // En macOS un nombre puede traer "\"; la ruta guardada usa "/" y lo confundiría con una carpeta,
-        // así que la copia en disco lo cambia por "_" (el nombre original se guarda aparte)
+        // El prefijo evita colisiones y se conserva el nombre original en los metadatos.
         String storedFileName = System.currentTimeMillis() + "_"
                 + UUID.randomUUID().toString().substring(0, 8) + "_" + originalName.replace('\\', '_');
         Path targetPath = targetDir.resolve(storedFileName);
@@ -188,8 +187,11 @@ public class DocumentoService {
         return attachmentsDir.resolve(storedPath);
     }
 
-    // Revisa si un archivo de salida quedaría dentro de la carpeta de adjuntos de la app.
-    // No sigue el enlace del archivo final: cuenta dónde queda la entrada, no a dónde apunta.
+    Path attachmentsDirectory() {
+        return Path.of(baseAttachmentsPath).toAbsolutePath().normalize();
+    }
+
+    // Resuelve las carpetas del destino sin seguir el enlace del archivo final.
     public boolean isInsideAttachmentsDir(Path outputFile) throws IOException {
         Path absoluteFile = outputFile.toAbsolutePath().normalize();
         Path parentFolder = absoluteFile.getParent();
@@ -224,7 +226,7 @@ public class DocumentoService {
     // Si un adjunto está abierto en otro programa, Windows no deja renombrar y no se toca nada.
     // Regresa la carpeta apartada, o null si no había adjuntos.
     public Path moveAllFilesAside() throws IOException {
-        Path attachmentsDir = Paths.get(baseAttachmentsPath).toAbsolutePath().normalize();
+        Path attachmentsDir = attachmentsDirectory();
         Path asideDir = attachmentsDir.resolveSibling(attachmentsDir.getFileName() + ASIDE_FOLDER_SUFFIX);
         // Restos de un intento anterior que no se terminó de borrar (aunque archivos_adjuntos ya no exista)
         if (Files.exists(asideDir, LinkOption.NOFOLLOW_LINKS)) {
@@ -235,6 +237,14 @@ public class DocumentoService {
         }
         Files.move(attachmentsDir, asideDir);
         return asideDir;
+    }
+
+    Path moveAllFilesAside(Path asideDir) throws IOException {
+        Path attachmentsDir = attachmentsDirectory();
+        if (!Files.exists(attachmentsDir, LinkOption.NOFOLLOW_LINKS)) {
+            return null;
+        }
+        return Files.move(attachmentsDir, asideDir, StandardCopyOption.ATOMIC_MOVE);
     }
 
     // Si el restablecimiento falla, regresa la carpeta a su lugar
@@ -268,31 +278,15 @@ public class DocumentoService {
         Files.delete(folder.toPath());
     }
 
-    /**
-     * Traduce el nombre o clave de la categoría a los nombres exactos de subcarpeta
-     * exigidos en el requerimiento IS-3.3 del SRS.
-     *
-     * @param category nombre o clave de categoría.
-     * @return nombre normalizado de carpeta.
-     */
-    public String mapCategoryToFolder(String category) {
-        if (category == null) {
-            return "otros";
-        }
-        String normalized = category.trim().toLowerCase();
-        if (normalized.contains("docente") || normalized.equals("i.1.1")) {
-            return "productividad_docente";
-        }
-        if (normalized.contains("investigaci") || normalized.equals("i.2")) {
-            return "investigacion";
-        }
-        if (normalized.contains("tutor") || normalized.equals("i.3")) {
-            return "tutoria";
-        }
-        if (normalized.contains("colegiado") || normalized.contains("gesti") || normalized.equals("i.4")) {
-            return "cuerpos_colegiados";
-        }
-        return "otros";
+    /** Subcarpeta de adjuntos por identificador de categoría (IS-3.3). */
+    private static String mapCategoryToFolder(int categoryId) {
+        return switch (categoryId) {
+            case 1 -> "productividad_docente";
+            case 2 -> "investigacion";
+            case 3 -> "tutoria";
+            case 4 -> "cuerpos_colegiados";
+            default -> OTHER_CATEGORIES_FOLDER;
+        };
     }
 
     /**

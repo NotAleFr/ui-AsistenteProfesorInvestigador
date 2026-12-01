@@ -3,6 +3,7 @@ package mx.unison.assistant.service;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.util.List;
 import mx.unison.assistant.data.DatabaseConnection;
 
 // Opciones de la pantalla de Ajustes (RF-22, RF-23)
@@ -17,9 +18,10 @@ public class AjustesService {
         this.documentoService = documentoService;
     }
 
-    // Deja el catálogo como viene en el Reglamento PEDPD; las evidencias se conservan (RF-22)
-    public void restoreCatalog() throws SQLException {
-        DatabaseConnection.restoreDefaultCatalog();
+    // Deja el catálogo como viene en el Reglamento PEDPD; las evidencias se conservan (RF-22).
+    // Regresa los rubros personalizados que se conservaron porque alguna evidencia los usa.
+    public List<String> restoreCatalog() throws SQLException {
+        return DatabaseConnection.restoreDefaultCatalog();
     }
 
     // Borra planes, evidencias, respaldos y adjuntos, y restaura el catálogo (RF-23).

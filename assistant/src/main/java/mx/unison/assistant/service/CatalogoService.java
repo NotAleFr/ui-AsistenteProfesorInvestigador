@@ -9,14 +9,11 @@ import mx.unison.assistant.model.Estatus;
 import mx.unison.assistant.model.Opcion;
 import mx.unison.assistant.model.TipoEvidencia;
 
-/**
- * Servicio de lógica de negocio para la consulta y administración de los catálogos
- * normativos del Reglamento PEDPD.
- * Reemplaza los métodos estáticos de catálogo de {@code SampleData}.
- */
+/** Consulta y modifica el catálogo de actividades. */
 public class CatalogoService {
 
     private final CatalogoDAO catalogoDAO;
+
     public CatalogoService(CatalogoDAO catalogoDAO) {
         this.catalogoDAO = catalogoDAO;
     }
@@ -51,69 +48,185 @@ public class CatalogoService {
         return catalogoDAO.findAllAcreditaciones();
     }
 
+    /** Acreditaciones válidas para un tipo de actividad; vacía si el tipo no la usa (RF-27). */
+    public List<Acreditacion> findAllowedAccreditations(int idTipoEvidencia) throws SQLException {
+        return catalogoDAO.findAllowedAccreditations(idTipoEvidencia);
+    }
+
+    // ---------- Categorías ----------
+
     /**
-     * Registra un nuevo tipo de evidencia personalizado previa validación.
+     * Agrega (ID 0) o actualiza una categoría después de validar clave y nombre.
      *
-     * @param tipo entidad {@link TipoEvidencia} con sus datos obligatorios.
-     * @return identificador generado en la base de datos.
-     * @throws SQLException si ocurre un error SQL.
+     * @return identificador de la categoría guardada.
+     * @throws IllegalArgumentException si falta un dato o la clave ya existe.
      */
-    public int addCustomTipoEvidencia(TipoEvidencia tipo) throws SQLException {
-        if (tipo.getNombreTipoEvidencia() == null || tipo.getNombreTipoEvidencia().isBlank()) {
-            throw new IllegalArgumentException("El nombre del tipo de evidencia es obligatorio.");
+    public int saveCategory(Categoria categoria) throws SQLException {
+        categoria.setClaveCategoria(requireText(categoria.getClaveCategoria(), "La clave de la categoría es obligatoria."));
+        categoria.setNombreCategoria(requireText(categoria.getNombreCategoria(), "El nombre de la categoría es obligatorio."));
+        categoria.setDefinicionCategoria(blankToNull(categoria.getDefinicionCategoria()));
+        if (categoria.getIdCategoria() > 0) {
+            catalogoDAO.updateCategoria(categoria);
+            return categoria.getIdCategoria();
         }
-        if (tipo.getClaveTipoEvidencia() == null || tipo.getClaveTipoEvidencia().isBlank()) {
-            throw new IllegalArgumentException("La clave del tipo de evidencia es obligatoria.");
-        }
-        if (tipo.getPuntajeMaximo() < 0) {
-            throw new IllegalArgumentException("El puntaje máximo no puede ser negativo.");
+        return catalogoDAO.insertCategoria(categoria);
+    }
+
+    /**
+     * Elimina una categoría con sus tipos y opciones si ninguna evidencia la usa.
+     *
+     * @throws IllegalStateException si la categoría está en uso.
+     */
+    public void deleteCategory(int idCategoria) throws SQLException {
+        catalogoDAO.deleteCategoria(idCategoria);
+    }
+
+    // ---------- Tipos de actividad ----------
+
+    /**
+     * Agrega (ID 0) o actualiza un tipo de actividad sin tocar sus opciones ni acreditaciones.
+     *
+     * @return identificador del tipo guardado.
+     */
+    public int saveType(TipoEvidencia tipo) throws SQLException {
+        validateType(tipo);
+        if (tipo.getIdTipoEvidencia() > 0) {
+            catalogoDAO.updateTipoEvidencia(tipo);
+            return tipo.getIdTipoEvidencia();
         }
         return catalogoDAO.insertTipoEvidencia(tipo);
     }
 
     /**
-     * Actualiza un tipo de evidencia existente en el catálogo.
+     * Guarda en una sola transacción un tipo de actividad, sus acreditaciones permitidas
+     * y sus opciones en el orden de la lista (RF-28).
      *
-     * @param tipo entidad modificada.
-     * @throws SQLException si ocurre un error SQL.
+     * @param tipo tipo nuevo (ID 0) o existente.
+     * @param accreditationIds acreditaciones permitidas; vacía para ocultar la acreditación.
+     * @param orderedOptions todas las opciones que deben quedar, en su orden final.
+     * @param removedOptionIds opciones existentes que se eliminan.
+     * @return identificador del tipo guardado.
+     * @throws IllegalArgumentException si algún dato no es válido.
+     * @throws IllegalStateException si una opción a eliminar está en uso.
      */
-    public void updateTipoEvidencia(TipoEvidencia tipo) throws SQLException {
-        if (tipo.getIdTipoEvidencia() <= 0) {
-            throw new IllegalArgumentException("Identificador de tipo de evidencia inválido.");
+    public int saveTypeDetails(TipoEvidencia tipo, List<Integer> accreditationIds,
+                               List<Opcion> orderedOptions, List<Integer> removedOptionIds) throws SQLException {
+        validateType(tipo);
+        for (Opcion option : orderedOptions) {
+            validateOption(option);
         }
-        if (tipo.getNombreTipoEvidencia() == null || tipo.getNombreTipoEvidencia().isBlank()) {
-            throw new IllegalArgumentException("El nombre del tipo de evidencia no puede estar vacío.");
-        }
-        catalogoDAO.updateTipoEvidencia(tipo);
+        return catalogoDAO.saveTipoEvidenciaDetails(tipo, accreditationIds, orderedOptions, removedOptionIds);
     }
 
     /**
-     * Agrega una nueva opción de evaluación a un tipo de evidencia.
+     * Elimina un tipo de actividad con sus opciones si ninguna evidencia lo usa.
      *
-     * @param opcion entidad {@link Opcion} a registrar.
-     * @return identificador generado.
-     * @throws SQLException si ocurre un error SQL.
+     * @throws IllegalStateException si el tipo está en uso.
      */
-    public int addCustomOpcion(Opcion opcion) throws SQLException {
-        if (opcion.getNombreOpcion() == null || opcion.getNombreOpcion().isBlank()) {
-            throw new IllegalArgumentException("El nombre de la opción es obligatorio.");
+    public void deleteType(int idTipoEvidencia) throws SQLException {
+        catalogoDAO.deleteTipoEvidencia(idTipoEvidencia);
+    }
+
+    // ---------- Opciones ----------
+
+    /**
+     * Agrega una opción al final de la lista de su tipo de actividad.
+     *
+     * @return identificador generado.
+     */
+    public int addOption(Opcion opcion) throws SQLException {
+        validateOption(opcion);
+        int lastOrder = 0;
+        for (Opcion existing : catalogoDAO.findOpcionesByTipo(opcion.getIdTipoEvidencia())) {
+            lastOrder = Math.max(lastOrder, existing.getOrdenOpcion());
         }
-        if (opcion.getPuntajeOpcion() < 0) {
-            throw new IllegalArgumentException("El puntaje de la opción no puede ser negativo.");
-        }
+        opcion.setOrdenOpcion(lastOrder + 1);
         return catalogoDAO.insertOpcion(opcion);
     }
 
-    /**
-     * Actualiza una opción existente del catálogo.
-     *
-     * @param opcion entidad modificada.
-     * @throws SQLException si ocurre un error SQL.
-     */
-    public void updateOpcion(Opcion opcion) throws SQLException {
+    /** Actualiza nombre y puntaje de una opción; el orden se cambia con {@link #reorderOptions}. */
+    public void updateOption(Opcion opcion) throws SQLException {
         if (opcion.getIdOpcion() <= 0) {
             throw new IllegalArgumentException("Identificador de opción inválido.");
         }
+        validateOption(opcion);
         catalogoDAO.updateOpcion(opcion);
+    }
+
+    /**
+     * Elimina una opción si ninguna evidencia la tiene elegida.
+     *
+     * @throws IllegalStateException si la opción está en uso.
+     */
+    public void deleteOption(int idOpcion) throws SQLException {
+        catalogoDAO.deleteOpcion(idOpcion);
+    }
+
+    /** Cambia el orden de todas las opciones de un tipo de actividad. */
+    public void reorderOptions(int idTipoEvidencia, List<Integer> orderedOptionIds) throws SQLException {
+        catalogoDAO.reorderOpciones(idTipoEvidencia, orderedOptionIds);
+    }
+
+    // ---------- Acreditaciones permitidas ----------
+
+    /** Reemplaza las acreditaciones permitidas de un tipo; vacía para que no use acreditación (RF-27). */
+    public void saveAllowedAccreditations(int idTipoEvidencia, List<Integer> accreditationIds) throws SQLException {
+        catalogoDAO.saveAllowedAccreditations(idTipoEvidencia, accreditationIds);
+    }
+
+    /** Aplica las mismas acreditaciones permitidas a todos los tipos de una categoría (RF-28). */
+    public void applyAccreditationsToCategory(int idCategoria, List<Integer> accreditationIds) throws SQLException {
+        catalogoDAO.applyAccreditationsToCategory(idCategoria, accreditationIds);
+    }
+
+    // ---------- Uso ----------
+
+    /** Registros de evidencia que usan algún tipo de la categoría. */
+    public int countRecordsByCategory(int idCategoria) throws SQLException {
+        return catalogoDAO.countEvidenciasByCategoria(idCategoria);
+    }
+
+    /** Registros de evidencia que usan el tipo de actividad. */
+    public int countRecordsByType(int idTipoEvidencia) throws SQLException {
+        return catalogoDAO.countEvidenciasByTipo(idTipoEvidencia);
+    }
+
+    // ---------- Validaciones ----------
+
+    private void validateType(TipoEvidencia tipo) throws SQLException {
+        tipo.setClaveTipoEvidencia(requireText(tipo.getClaveTipoEvidencia(),
+                "La clave del tipo de actividad es obligatoria."));
+        tipo.setNombreTipoEvidencia(requireText(tipo.getNombreTipoEvidencia(),
+                "El nombre del tipo de actividad es obligatorio."));
+        tipo.setDefinicionTipoEvidencia(blankToNull(tipo.getDefinicionTipoEvidencia()));
+        tipo.setContenidoAcreditacion(blankToNull(tipo.getContenidoAcreditacion()));
+        if (tipo.getPuntajeMaximo() < 0) {
+            throw new IllegalArgumentException("El puntaje máximo no puede ser negativo.");
+        }
+        if (tipo.getIdCategoria() <= 0) {
+            throw new IllegalArgumentException("Selecciona la categoría del tipo de actividad.");
+        }
+    }
+
+    private static void validateOption(Opcion opcion) {
+        opcion.setNombreOpcion(requireText(opcion.getNombreOpcion(), "El nombre de la opción es obligatorio."));
+        if (opcion.getPuntajeOpcion() < 0) {
+            throw new IllegalArgumentException("El puntaje de la opción \"" + opcion.getNombreOpcion()
+                    + "\" no puede ser negativo.");
+        }
+    }
+
+    private static String requireText(String value, String message) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(message);
+        }
+        return value.trim();
+    }
+
+    private static String blankToNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.trim();
     }
 }
