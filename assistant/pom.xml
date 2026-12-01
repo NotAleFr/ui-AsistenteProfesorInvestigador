@@ -185,7 +185,7 @@
         <jpackage.type>app-image</jpackage.type>
         <jpackage.appName>AsistenteProfesor</jpackage.appName>
         <!-- jpackage solo acepta versiones numéricas -->
-        <jpackage.appVersion>1.0.0</jpackage.appVersion>
+        <jpackage.appVersion>2.0.0</jpackage.appVersion>
         <jpackage.outputDir>${project.build.directory}/jpackage</jpackage.outputDir>
         <!-- El jpackage del mismo JDK que corre Maven, no el primero del PATH -->
         <jpackage.executable>${java.home}/bin/jpackage</jpackage.executable>
