@@ -6,6 +6,7 @@ import javax.swing.*;
 public class StatusBadge extends JLabel {
 
     Color pillBackground;
+    Color pillBorder;
 
     public StatusBadge(String text, Color background, Color foreground) {
         super(text);
@@ -43,13 +44,28 @@ public class StatusBadge extends JLabel {
         );
     }
 
+    // Cambia texto y colores; lee <prefijo>.background, .foreground y .borderColor (opcional) del tema
+    public void showPalette(String text, String colorKeyPrefix) {
+        setText(text);
+        pillBackground = UIManager.getColor(colorKeyPrefix + ".background");
+        pillBorder = UIManager.getColor(colorKeyPrefix + ".borderColor");
+        setForeground(UIManager.getColor(colorKeyPrefix + ".foreground"));
+        repaint();
+    }
+
     @Override
     protected void paintComponent(Graphics g) {
         Graphics2D g2 = (Graphics2D) g.create();
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g2.setColor(pillBackground);
         int arc = getHeight();
-        g2.fillRoundRect(0, 0, getWidth(), getHeight(), arc, arc);
+        if (pillBackground != null) {
+            g2.setColor(pillBackground);
+            g2.fillRoundRect(0, 0, getWidth(), getHeight(), arc, arc);
+        }
+        if (pillBorder != null) {
+            g2.setColor(pillBorder);
+            g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, arc, arc);
+        }
         g2.dispose();
         super.paintComponent(g);
     }
