@@ -90,18 +90,16 @@ CREATE TABLE Documento (
 ) STRICT;
 
 -- Estado: BORRADOR (RF-07), ACTIVO en Seguimiento (RF-08), ARCHIVADO (compatibilidad).
--- Una plantilla (RF-25) nunca puede estar activa. Debe coincidir con DatabaseMigrator (v2).
+-- Debe coincidir con DatabaseMigrator (v2).
 CREATE TABLE PlanAcademico (
     IdPlanAcademico   INTEGER PRIMARY KEY AUTOINCREMENT,
     NombrePlan        TEXT NOT NULL,
     AnioPlan          INTEGER NOT NULL,
     PeriodoPlan       TEXT NOT NULL,
     Estado            TEXT NOT NULL DEFAULT 'BORRADOR' CHECK (Estado IN ('BORRADOR', 'ACTIVO', 'ARCHIVADO')),
-    EsPlantilla       INTEGER NOT NULL DEFAULT 0 CHECK (EsPlantilla IN (0, 1)),
     IdPlanOrigen      INTEGER REFERENCES PlanAcademico (IdPlanAcademico) ON DELETE SET NULL,
     FechaCreacion     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    FechaModificacion TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CHECK (NOT (EsPlantilla = 1 AND Estado = 'ACTIVO'))
+    FechaModificacion TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) STRICT;
 
 -- Acreditaciones válidas por tipo de actividad (RF-27). Un tipo sin filas no usa acreditación
@@ -144,7 +142,7 @@ BEGIN
 END;
 
 CREATE TRIGGER trg_planacademico_fecha_modificacion
-AFTER UPDATE OF NombrePlan, AnioPlan, PeriodoPlan, Estado, EsPlantilla, IdPlanOrigen, FechaCreacion ON PlanAcademico
+AFTER UPDATE OF NombrePlan, AnioPlan, PeriodoPlan, Estado, IdPlanOrigen, FechaCreacion ON PlanAcademico
 FOR EACH ROW
 WHEN NEW.FechaModificacion = OLD.FechaModificacion
 BEGIN

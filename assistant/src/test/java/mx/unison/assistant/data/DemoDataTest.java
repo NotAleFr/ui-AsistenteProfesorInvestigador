@@ -36,7 +36,6 @@ class DemoDataTest {
 
         PlanAcademicoDAO planDAO = new PlanAcademicoDAO();
         assertEquals(2, planDAO.findAll().size());
-        assertTrue(planDAO.findTemplates().isEmpty());
         assertEquals(EstadoPlan.ACTIVO, planDAO.findById(1).orElseThrow().getEstado());
         assertEquals(EstadoPlan.BORRADOR, planDAO.findById(2).orElseThrow().getEstado());
         assertEquals(7, new EvidenciaDAO().findAll().size());

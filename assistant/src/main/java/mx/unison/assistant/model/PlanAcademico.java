@@ -10,7 +10,7 @@ import java.util.Set;
 /**
  * Representa un Plan de Trabajo académico creado por el profesor-investigador
  * para organizar sus actividades por año y periodo semestral (tabla {@code PlanAcademico}).
- * Puede ser una versión de otro plan ({@code idPlanOrigen}) o una plantilla reutilizable.
+ * Puede ser una versión de otro plan ({@code idPlanOrigen}).
  */
 public class PlanAcademico {
 
@@ -19,7 +19,6 @@ public class PlanAcademico {
     private int anioPlan;
     private String periodoPlan; // Formato YYYY-1 o YYYY-2
     private EstadoPlan estado = EstadoPlan.BORRADOR;
-    private boolean esPlantilla;
     private Integer idPlanOrigen; // null si no deriva de otro plan
     private String fechaCreacion;     // "YYYY-MM-DD HH:MM:SS" en UTC (CURRENT_TIMESTAMP de SQLite)
     private String fechaModificacion; // "YYYY-MM-DD HH:MM:SS" en UTC
@@ -79,14 +78,6 @@ public class PlanAcademico {
         return estado == EstadoPlan.ACTIVO;
     }
 
-    public boolean isEsPlantilla() {
-        return esPlantilla;
-    }
-
-    public void setEsPlantilla(boolean esPlantilla) {
-        this.esPlantilla = esPlantilla;
-    }
-
     public Integer getIdPlanOrigen() {
         return idPlanOrigen;
     }
@@ -134,9 +125,9 @@ public class PlanAcademico {
     /**
      * Número de versión (1, 2, ...) de cada plan dentro de su linaje (RF-10). Las versiones se cuentan
      * en orden de creación desde la raíz que se encuentra subiendo por {@code idPlanOrigen}.
-     * Un origen que no está en la lista (por ejemplo, una plantilla) cuenta como raíz.
+     * Un origen que no está en la lista cuenta como raíz.
      *
-     * @param plans planes regulares.
+     * @param plans planes académicos.
      * @return mapa de {@code idPlanAcademico} a su número de versión.
      */
     public static Map<Integer, Integer> versionNumbers(List<PlanAcademico> plans) {

@@ -18,14 +18,12 @@ import mx.unison.assistant.model.PlanAcademico;
 // No hay savePlan(): cada registro se guarda al agregarlo, así que un plan nuevo ya es un borrador (RF-07)
 public class PlanService {
 
-    /** Modalidades del diálogo "Duplicar o versionar" (RF-24, RF-25). */
+    /** Modalidades del diálogo "Duplicar o versionar" (RF-24). */
     public enum DuplicateMode {
         // Mismo linaje: conserva el vínculo con el plan de origen (pueden coexistir activas)
         NEW_VERSION,
         // Linaje nuevo, sin vínculo al plan de origen
-        INDEPENDENT_COPY,
-        // Plantilla reutilizable que nunca se da de alta
-        TEMPLATE
+        INDEPENDENT_COPY
     }
 
     public static final int MIN_YEAR = 1900;
@@ -48,13 +46,9 @@ public class PlanService {
         this.alertaService = alertaService;
     }
 
-    // Planes regulares, sin plantillas (RF-02)
+    // Planes académicos (RF-02)
     public List<PlanAcademico> listPlans() throws SQLException {
         return planDAO.findAll();
-    }
-
-    public List<PlanAcademico> listTemplates() throws SQLException {
-        return planDAO.findTemplates();
     }
 
     public Optional<PlanAcademico> findPlanById(int idPlanAcademico) throws SQLException {
@@ -62,21 +56,21 @@ public class PlanService {
     }
 
     public PlanAcademico createPlan(String nombre, int anio, String periodo) throws SQLException {
-        PlanAcademico plan = newValidatedPlan(nombre, anio, periodo, false);
+        PlanAcademico plan = newValidatedPlan(nombre, anio, periodo);
         planDAO.insert(plan);
         return reload(plan);
     }
 
     /**
-     * Copia un plan o plantilla con sus registros base en estatus Pendiente y sin adjuntos (RF-24, RF-25).
+     * Copia un plan con sus registros base en estatus Pendiente y sin adjuntos (RF-24).
      *
-     * @param sourcePlanId plan o plantilla de origen.
-     * @param mode nueva versión, copia independiente o plantilla.
-     * @param newName nombre de la copia, único entre planes o entre plantillas según el modo.
+     * @param sourcePlanId plan de origen.
+     * @param mode nueva versión o copia independiente.
+     * @param newName nombre único de la copia.
      * @param anio año de la copia.
      * @param periodo periodo de la copia; si cambia respecto al origen, los registros toman este periodo.
      * @return la copia guardada, en Borrador.
-     * @throws IllegalArgumentException si el origen no existe, los datos no son válidos o el modo no aplica.
+     * @throws IllegalArgumentException si el origen no existe o los datos no son válidos.
      * @throws SQLException si falla la base de datos; en ese caso no se guarda nada.
      */
     public PlanAcademico duplicatePlan(int sourcePlanId, DuplicateMode mode, String newName, int anio, String periodo)
@@ -85,36 +79,18 @@ public class PlanService {
             throw new IllegalArgumentException("Elige cómo quieres duplicar el plan.");
         }
         PlanAcademico source = requirePlan(sourcePlanId);
-        if (mode == DuplicateMode.NEW_VERSION && source.isEsPlantilla()) {
-            throw new IllegalArgumentException("Una plantilla no tiene versiones. Crea un plan desde la plantilla.");
-        }
-        PlanAcademico copy = newValidatedPlan(newName, anio, periodo, mode == DuplicateMode.TEMPLATE);
+        PlanAcademico copy = newValidatedPlan(newName, anio, periodo);
         if (mode == DuplicateMode.NEW_VERSION) {
             copy.setIdPlanOrigen(source.getIdPlanAcademico());
         }
         // Si cambia el periodo del plan, se aplica a todos los registros copiados.
         String targetPeriod = periodo.equals(source.getPeriodoPlan()) ? null : periodo;
-        planDAO.insertWithBaseRecords(copy, sourcePlanId, source.isEsPlantilla(), targetPeriod);
+        planDAO.insertWithBaseRecords(copy, sourcePlanId, targetPeriod);
         return reload(copy);
     }
 
-    /**
-     * Crea un plan regular en Borrador con los registros base de una plantilla (RF-25).
-     * Los registros toman el periodo del plan nuevo, quedan en Pendiente y sin adjuntos.
-     */
-    public PlanAcademico createPlanFromTemplate(int templateId, String newName, int anio, String periodo)
-            throws SQLException {
-        PlanAcademico template = requirePlan(templateId);
-        if (!template.isEsPlantilla()) {
-            throw new IllegalArgumentException("El plan de origen no es una plantilla.");
-        }
-        PlanAcademico plan = newValidatedPlan(newName, anio, periodo, false);
-        planDAO.insertWithBaseRecords(plan, templateId, true, periodo);
-        return reload(plan);
-    }
-
-    // Valida nombre, año y periodo; el nombre es único entre planes o entre plantillas
-    private PlanAcademico newValidatedPlan(String nombre, int anio, String periodo, boolean template)
+    // Valida nombre, año y periodo; el nombre es único entre planes
+    private PlanAcademico newValidatedPlan(String nombre, int anio, String periodo)
             throws SQLException {
         if (nombre == null || nombre.isBlank()) {
             throw new IllegalArgumentException("El nombre del plan académico es obligatorio.");
@@ -129,21 +105,15 @@ public class PlanService {
             throw new IllegalArgumentException("El periodo debe pertenecer al año del plan.");
         }
         String trimmedName = nombre.trim();
-        if (planNameExists(trimmedName, template)) {
-            if (template) {
-                throw new IllegalArgumentException("Ya existe una plantilla con ese nombre.");
-            }
+        if (planNameExists(trimmedName)) {
             throw new IllegalArgumentException("Ya existe un plan académico con ese nombre.");
         }
-        PlanAcademico plan = new PlanAcademico(0, trimmedName, anio, periodo);
-        plan.setEsPlantilla(template);
-        return plan;
+        return new PlanAcademico(0, trimmedName, anio, periodo);
     }
 
     // Se compara en Java porque lower() de SQLite no reconoce acentos ni la ñ
-    private boolean planNameExists(String trimmedName, boolean template) throws SQLException {
-        List<PlanAcademico> sameScopePlans = template ? planDAO.findTemplates() : planDAO.findAll();
-        for (PlanAcademico existingPlan : sameScopePlans) {
+    private boolean planNameExists(String trimmedName) throws SQLException {
+        for (PlanAcademico existingPlan : planDAO.findAll()) {
             if (existingPlan.getNombrePlan().trim().equalsIgnoreCase(trimmedName)) {
                 return true;
             }
@@ -233,15 +203,12 @@ public class PlanService {
     }
 
     /**
-     * Da de alta un plan regular (RF-08).
+     * Da de alta un plan académico (RF-08).
      *
-     * @throws IllegalArgumentException si el plan no existe o es una plantilla (RF-25).
+     * @throws IllegalArgumentException si el plan no existe.
      */
     public void activatePlan(int idPlanAcademico) throws SQLException {
-        PlanAcademico plan = requirePlan(idPlanAcademico);
-        if (plan.isEsPlantilla()) {
-            throw new IllegalArgumentException("Una plantilla no puede darse de alta en Seguimiento.");
-        }
+        requirePlan(idPlanAcademico);
         planDAO.activate(idPlanAcademico);
         refreshAlertsAfterCommit();
     }
@@ -266,9 +233,8 @@ public class PlanService {
      * @param evidenciaIds registros a mover; los repetidos se toman una vez.
      * @param sourcePlanId plan donde deben seguir todos los registros; {@code null} acepta cualquiera.
      * @param targetPlanId plan destino.
-     * @throws IllegalArgumentException si no hay registros o algún ID no es válido, si el destino no existe
-     *                                  o es plantilla, o si algún registro ya no existe, está en una plantilla,
-     *                                  ya está en el destino o ya no está en el plan de origen.
+     * @throws IllegalArgumentException si no hay registros o algún ID no es válido, si el destino no existe,
+     *                                  o si algún registro ya no existe, ya está en el destino o ya no está en el plan de origen.
      */
     public void moveRecords(List<Integer> evidenciaIds, Integer sourcePlanId, int targetPlanId) throws SQLException {
         List<Integer> uniqueIds = validRecordIds(evidenciaIds, "Selecciona al menos un registro para mover.");

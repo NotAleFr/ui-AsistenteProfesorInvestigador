@@ -3,7 +3,6 @@ package mx.unison.assistant.ui.dialogs;
 import java.awt.*;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import javax.swing.*;
 
@@ -11,12 +10,10 @@ import mx.unison.assistant.model.PlanAcademico;
 import mx.unison.assistant.service.AppServices;
 import mx.unison.assistant.service.PlanService.DuplicateMode;
 import mx.unison.assistant.ui.common.DialogBar;
-import mx.unison.assistant.ui.common.TableCopySupport;
 import mx.unison.assistant.ui.common.Ui;
 
 /**
- * Modal "Duplicar o versionar plan" (RF-24, RF-25). Con un plan regular ofrece nueva versión, copia
- * independiente o plantilla; con plantillas permite elegir una y crear un plan a partir de ella.
+ * Modal "Duplicar o versionar plan" (RF-24). Ofrece nueva versión o copia independiente.
  * Solo recoge los datos: la vista llama al servicio.
  */
 public class DuplicarPlanDialog extends JDialog {
@@ -29,23 +26,14 @@ public class DuplicarPlanDialog extends JDialog {
     private String lastSuggestedName;
     final Map<DuplicateMode, JPanel> modeCards = new LinkedHashMap<>();
     final JLabel copyNoticeLabel = new JLabel();
-    JComboBox<PlanAcademico> templateCombo;
     PlanAcademico sourcePlan;
     boolean accepted = false;
 
-    // Duplicar o versionar un plan regular
+    // Duplicar o versionar un plan académico
     public static DuplicarPlanDialog forPlan(Window owner, AppServices services, PlanAcademico sourcePlan) {
         DuplicarPlanDialog dialog = new DuplicarPlanDialog(owner, services, "Duplicar o versionar plan");
         dialog.sourcePlan = sourcePlan;
         dialog.buildPlanContent();
-        return dialog;
-    }
-
-    // Crear un plan regular desde una de las plantillas
-    public static DuplicarPlanDialog forTemplates(Window owner, AppServices services,
-                                                  List<PlanAcademico> templates, PlanAcademico selectedTemplate) {
-        DuplicarPlanDialog dialog = new DuplicarPlanDialog(owner, services, "Crear plan desde plantilla");
-        dialog.buildTemplateContent(templates, selectedTemplate);
         return dialog;
     }
 
@@ -94,9 +82,6 @@ public class DuplicarPlanDialog extends JDialog {
         addModeCard(content, group, DuplicateMode.INDEPENDENT_COPY,
             "Copiar como plan independiente",
             "Crea un plan independiente con su propio nombre y periodo, sin vínculo con " + sourceName + ".");
-        addModeCard(content, group, DuplicateMode.TEMPLATE,
-            "Guardar como plantilla reutilizable",
-            "Guarda una copia base para generar planes de futuros semestres.");
 
         content.add(Box.createVerticalStrut(6));
         planFields.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -108,32 +93,6 @@ public class DuplicarPlanDialog extends JDialog {
         modeRadios.get(DuplicateMode.NEW_VERSION).setSelected(true);
         onModeChanged();
         updateCopyNotice();
-        finishLayout(content);
-    }
-
-    private void buildTemplateContent(List<PlanAcademico> templates, PlanAcademico selectedTemplate) {
-        JPanel content = createContentPanel();
-
-        templateCombo = new JComboBox<>();
-        for (PlanAcademico template : templates) {
-            templateCombo.addItem(template);
-        }
-        if (selectedTemplate != null) {
-            templateCombo.setSelectedItem(selectedTemplate);
-        }
-        TableCopySupport.install(templateCombo);
-        templateCombo.addActionListener(e -> onTemplateChanged());
-        JPanel templateField = Ui.field("Plantilla", templateCombo);
-        templateField.setAlignmentX(Component.LEFT_ALIGNMENT);
-        content.add(templateField);
-        content.add(Box.createVerticalStrut(14));
-
-        planFields.setAlignmentX(Component.LEFT_ALIGNMENT);
-        content.add(planFields);
-        content.add(Box.createVerticalStrut(12));
-        content.add(copyNoticeLabel);
-
-        onTemplateChanged();
         finishLayout(content);
     }
 
@@ -213,15 +172,6 @@ public class DuplicarPlanDialog extends JDialog {
         lastSuggestedName = suggestion;
     }
 
-    private void onTemplateChanged() {
-        sourcePlan = (PlanAcademico) templateCombo.getSelectedItem();
-        if (sourcePlan != null) {
-            planFields.setYearAndPeriod(sourcePlan.getAnioPlan(), sourcePlan.getPeriodoPlan());
-            applySuggestedName("Plan " + sourcePlan.getPeriodoPlan());
-        }
-        updateCopyNotice();
-    }
-
     private void updateCopyNotice() {
         if (sourcePlan == null) {
             copyNoticeLabel.setText(" ");
@@ -247,9 +197,6 @@ public class DuplicarPlanDialog extends JDialog {
         String sourceName = sourcePlan.getNombrePlan();
         if (mode == DuplicateMode.NEW_VERSION) {
             return suggestedVersionName(sourceName);
-        }
-        if (mode == DuplicateMode.TEMPLATE) {
-            return "Plantilla " + baseName(sourceName);
         }
         return baseName(sourceName) + " (copia)";
     }
@@ -285,7 +232,7 @@ public class DuplicarPlanDialog extends JDialog {
 
     private void onAccept() {
         if (sourcePlan == null) {
-            Ui.info(this, "Aviso", "Elige una plantilla.");
+            Ui.info(this, "Aviso", "Elige un plan.");
             return;
         }
         if (!planFields.validateInput(this)) {
@@ -299,7 +246,6 @@ public class DuplicarPlanDialog extends JDialog {
         return accepted;
     }
 
-    // null cuando el diálogo crea un plan desde plantilla
     public DuplicateMode getSelectedMode() {
         for (Map.Entry<DuplicateMode, JRadioButton> entry : modeRadios.entrySet()) {
             if (entry.getValue().isSelected()) {

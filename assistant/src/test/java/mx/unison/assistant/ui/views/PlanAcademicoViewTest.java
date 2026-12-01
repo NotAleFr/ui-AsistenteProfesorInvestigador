@@ -110,14 +110,12 @@ class PlanAcademicoViewTest {
     }
 
     @Test
-    void testVersionesActivasYPlantilla() throws Exception {
+    void testVersionesActivasSimultaneas() throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         PlanAcademico v1 = services.planes.createPlan("Plan base", currentYear, currentYear + "-2");
         services.planes.activatePlan(v1.getIdPlanAcademico());
         PlanAcademico v2 = services.planes.duplicatePlan(v1.getIdPlanAcademico(), DuplicateMode.NEW_VERSION,
                 "Plan base (v2)", currentYear, currentYear + "-2");
-        PlanAcademico plantilla = services.planes.duplicatePlan(v1.getIdPlanAcademico(), DuplicateMode.TEMPLATE,
-                "Plantilla base", currentYear, currentYear + "-2");
 
         PlanAcademicoView[] vista = new PlanAcademicoView[1];
         SwingUtilities.invokeAndWait(() -> {
@@ -125,6 +123,7 @@ class PlanAcademicoViewTest {
             vista[0] = new PlanAcademicoView(services);
             PlanAcademicoView view = vista[0];
             assertTrue(tieneBotonConTexto(view, "Dar de alta plan"));
+            assertTrue(tieneBotonConTexto(view, "Duplicar o versionar"));
 
             // La versión nueva muestra su origen.
             view.selectPlanById(v2.getIdPlanAcademico());
@@ -139,12 +138,6 @@ class PlanAcademicoViewTest {
             assertArrayEquals(new java.awt.Component[] {view.activatePlanButton, view.deletePlanButton},
                     footer.getComponents());
             assertTrue(view.openOriginButton.isVisible());
-
-            // Una plantilla no se puede dar de alta
-            view.selectPlanById(plantilla.getIdPlanAcademico());
-            assertTrue(view.showingTemplates);
-            assertEquals("Plantilla", view.statusValue.getText());
-            assertFalse(view.activatePlanButton.isEnabled());
         });
 
         services.planes.activatePlan(v2.getIdPlanAcademico());
@@ -152,7 +145,6 @@ class PlanAcademicoViewTest {
             PlanAcademicoView view = vista[0];
             view.reload();
             view.selectPlanById(v1.getIdPlanAcademico());
-            assertFalse(view.showingTemplates);
             assertEquals("Activo", view.statusValue.getText());
             assertFalse(view.activatePlanButton.isEnabled());
             view.selectPlanById(v2.getIdPlanAcademico());

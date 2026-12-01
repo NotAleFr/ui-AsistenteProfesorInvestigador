@@ -24,8 +24,6 @@ class ExportarConcentradoDialogTest {
         PlanAcademico firstPlan = activePlan(1, "Plan uno");
         PlanAcademico secondPlan = activePlan(2, "Plan dos");
         PlanAcademico draft = new PlanAcademico(3, "Borrador", 2026, "2026-1");
-        PlanAcademico template = activePlan(4, "Plantilla");
-        template.setEsPlantilla(true);
         List<Evidencia> evidences = List.of(
                 evidence(1, "2026-1", "Entregado"),
                 evidence(1, "2026-2", "Pendiente"),
@@ -35,7 +33,7 @@ class ExportarConcentradoDialogTest {
         SwingUtilities.invokeAndWait(() -> {
             prepareTheme();
             ExportarConcentradoDialog dialog = new ExportarConcentradoDialog(
-                    null, List.of(firstPlan, secondPlan, draft, template), evidences, "2026-1", 1);
+                    null, List.of(firstPlan, secondPlan, draft), evidences, "2026-1", 1);
             try {
                 assertEquals(3, dialog.scopeCombo.getItemCount());
                 assertEquals("Plan uno (plan completo)", dialog.scopeCombo.getSelectedItem().toString());

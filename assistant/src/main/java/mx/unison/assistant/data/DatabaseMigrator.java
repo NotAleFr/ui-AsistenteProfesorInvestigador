@@ -46,17 +46,15 @@ public final class DatabaseMigrator {
                 AnioPlan          INTEGER NOT NULL,
                 PeriodoPlan       TEXT NOT NULL,
                 Estado            TEXT NOT NULL DEFAULT 'BORRADOR' CHECK (Estado IN ('BORRADOR', 'ACTIVO', 'ARCHIVADO')),
-                EsPlantilla       INTEGER NOT NULL DEFAULT 0 CHECK (EsPlantilla IN (0, 1)),
                 IdPlanOrigen      INTEGER REFERENCES PlanAcademico (IdPlanAcademico) ON DELETE SET NULL,
                 FechaCreacion     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                FechaModificacion TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                CHECK (NOT (EsPlantilla = 1 AND Estado = 'ACTIVO'))
+                FechaModificacion TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             ) STRICT""";
     private static final List<String> PLAN_ACADEMICO_V2_OBJECTS = List.of(
             "CREATE INDEX idx_planacademico_origen ON PlanAcademico (IdPlanOrigen)",
             """
             CREATE TRIGGER trg_planacademico_fecha_modificacion
-            AFTER UPDATE OF NombrePlan, AnioPlan, PeriodoPlan, Estado, EsPlantilla, IdPlanOrigen, FechaCreacion ON PlanAcademico
+            AFTER UPDATE OF NombrePlan, AnioPlan, PeriodoPlan, Estado, IdPlanOrigen, FechaCreacion ON PlanAcademico
             FOR EACH ROW
             WHEN NEW.FechaModificacion = OLD.FechaModificacion
             BEGIN
@@ -299,7 +297,7 @@ public final class DatabaseMigrator {
         setSchemaVersion(conn, 1);
     }
 
-    // v1 -> v2: reconstruye PlanAcademico para reemplazar Activo por Estado, EsPlantilla,
+    // v1 -> v2: reconstruye PlanAcademico para reemplazar Activo por Estado,
     // IdPlanOrigen y fechas (ALTER TABLE no agrega un CHECK de tabla ni columnas NOT NULL sin constante).
     private static void migrateToVersion2(Connection conn) throws SQLException {
         // Con legacy_alter_table el RENAME no reescribe la llave foránea de Evidencia,
@@ -312,9 +310,9 @@ public final class DatabaseMigrator {
         }
         executeStatement(conn, CREATE_PLAN_ACADEMICO_V2);
         executeStatement(conn, "INSERT INTO PlanAcademico (IdPlanAcademico, NombrePlan, AnioPlan, PeriodoPlan, "
-                + "Estado, EsPlantilla, IdPlanOrigen, FechaCreacion, FechaModificacion) "
+                + "Estado, IdPlanOrigen, FechaCreacion, FechaModificacion) "
                 + "SELECT IdPlanAcademico, NombrePlan, AnioPlan, PeriodoPlan, "
-                + "CASE WHEN Activo = 1 THEN 'ACTIVO' ELSE 'BORRADOR' END, 0, NULL, "
+                + "CASE WHEN Activo = 1 THEN 'ACTIVO' ELSE 'BORRADOR' END, NULL, "
                 + "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM PlanAcademico_v1");
         // Conserva el contador AUTOINCREMENT para no reutilizar IDs de planes borrados
         executeStatement(conn, "DELETE FROM sqlite_sequence WHERE name = 'PlanAcademico'");

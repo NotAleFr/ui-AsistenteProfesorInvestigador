@@ -208,12 +208,11 @@ class DatabaseMigratorTest {
 
         try (Connection conn = abrir(baseV0);
              Statement stmt = conn.createStatement()) {
-            try (ResultSet rs = stmt.executeQuery("SELECT IdPlanAcademico, Estado, EsPlantilla, IdPlanOrigen, "
+            try (ResultSet rs = stmt.executeQuery("SELECT IdPlanAcademico, Estado, IdPlanOrigen, "
                     + "FechaCreacion, FechaModificacion FROM PlanAcademico ORDER BY IdPlanAcademico")) {
                 assertTrue(rs.next());
                 assertEquals(1, rs.getInt("IdPlanAcademico"));
                 assertEquals("ACTIVO", rs.getString("Estado"));
-                assertEquals(0, rs.getInt("EsPlantilla"));
                 rs.getInt("IdPlanOrigen");
                 assertTrue(rs.wasNull());
                 assertFalse(rs.getString("FechaCreacion").isBlank());

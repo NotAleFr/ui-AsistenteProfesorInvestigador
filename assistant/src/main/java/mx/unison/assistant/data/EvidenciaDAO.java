@@ -23,10 +23,10 @@ import mx.unison.assistant.model.Periodo;
  */
 public class EvidenciaDAO {
 
-    // Solo los planes regulares activos aparecen en Seguimiento, Alertas y Reportes (RF-08, RF-24)
-    private static final String ACTIVE_PLAN_FILTER = "p.Estado = 'ACTIVO' AND p.EsPlantilla = 0";
+    // Solo los planes activos aparecen en Seguimiento, Alertas y Reportes (RF-08, RF-24)
+    private static final String ACTIVE_PLAN_FILTER = "p.Estado = 'ACTIVO'";
     private static final String ACTIVE_PLAN_IDS =
-            "SELECT IdPlanAcademico FROM PlanAcademico WHERE Estado = 'ACTIVO' AND EsPlantilla = 0";
+            "SELECT IdPlanAcademico FROM PlanAcademico WHERE Estado = 'ACTIVO'";
     private static final String DRAFT_PLAN_IDS =
             "SELECT IdPlanAcademico FROM PlanAcademico WHERE Estado = 'BORRADOR'";
 
@@ -398,7 +398,7 @@ public class EvidenciaDAO {
      * acreditación. Título, año, periodo, tipo y plan no cambian. El trigger de SQLite actualiza
      * {@code FechaModificacion}.
      *
-     * Solo aplica si el plan dueño sigue activo y no es plantilla.
+     * Solo aplica si el plan dueño sigue activo.
      *
      * @param conn conexión de quien llama.
      * @param ev evidencia con los cambios aplicados.
@@ -483,8 +483,8 @@ public class EvidenciaDAO {
      * @param evidenciaIds registros a mover, sin repetir.
      * @param targetPlanId plan destino.
      * @param expectedSourcePlanId plan donde deben estar todos los registros; {@code null} acepta cualquiera.
-     * @throws IllegalArgumentException si el destino no existe o es plantilla, o si algún registro ya no existe,
-     *                                  está en una plantilla, ya está en el destino o salió del plan esperado.
+     * @throws IllegalArgumentException si el destino no existe, o si algún registro ya no existe,
+     *                                  ya está en el destino o salió del plan esperado.
      * @throws SQLException si falla SQLite; en ese caso no se mueve ninguno.
      */
     public void moveToPlan(List<Integer> evidenciaIds, int targetPlanId, Integer expectedSourcePlanId)
@@ -504,7 +504,7 @@ public class EvidenciaDAO {
         try (Connection conn = DatabaseConnection.getConnection()) {
             conn.setAutoCommit(false);
             try (PreparedStatement transfer = conn.prepareStatement(sql)) {
-                requireRegularTargetPlan(conn, targetPlanId);
+                requireTargetPlanExists(conn, targetPlanId);
                 for (Integer idEvidencia : evidenciaIds) {
                     requireTransferableRecord(conn, idEvidencia, targetPlanId, expectedSourcePlanId);
                     transfer.setInt(1, targetPlanId);
@@ -519,16 +519,13 @@ public class EvidenciaDAO {
         }
     }
 
-    private void requireRegularTargetPlan(Connection conn, int targetPlanId) throws SQLException {
+    private void requireTargetPlanExists(Connection conn, int targetPlanId) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(
-                "SELECT EsPlantilla FROM PlanAcademico WHERE IdPlanAcademico = ?")) {
+                "SELECT 1 FROM PlanAcademico WHERE IdPlanAcademico = ?")) {
             ps.setInt(1, targetPlanId);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
                     throw new IllegalArgumentException("El plan destino ya no existe.");
-                }
-                if (rs.getInt("EsPlantilla") == 1) {
-                    throw new IllegalArgumentException("No se pueden mover ni copiar registros hacia una plantilla.");
                 }
             }
         }
@@ -536,8 +533,7 @@ public class EvidenciaDAO {
 
     private void requireTransferableRecord(Connection conn, int idEvidencia, int targetPlanId,
                                       Integer expectedSourcePlanId) throws SQLException {
-        String sql = "SELECT e.IdPlanAcademico, p.EsPlantilla FROM Evidencia e "
-                   + "INNER JOIN PlanAcademico p ON e.IdPlanAcademico = p.IdPlanAcademico WHERE e.IdEvidencia = ?";
+        String sql = "SELECT IdPlanAcademico FROM Evidencia WHERE IdEvidencia = ?";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, idEvidencia);
             try (ResultSet rs = ps.executeQuery()) {
@@ -545,9 +541,6 @@ public class EvidenciaDAO {
                     throw new IllegalArgumentException("Uno de los registros ya no existe.");
                 }
                 int currentPlanId = rs.getInt("IdPlanAcademico");
-                if (rs.getInt("EsPlantilla") == 1) {
-                    throw new IllegalArgumentException("No se pueden mover ni copiar registros desde una plantilla.");
-                }
                 if (currentPlanId == targetPlanId) {
                     throw new IllegalArgumentException("Uno de los registros ya está en el plan destino.");
                 }

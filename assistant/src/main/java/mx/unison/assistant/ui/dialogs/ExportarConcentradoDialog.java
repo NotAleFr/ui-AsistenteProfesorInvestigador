@@ -76,7 +76,7 @@ public class ExportarConcentradoDialog extends JDialog {
     private void populateScopes(List<PlanAcademico> activePlans, String period, Integer selectedPlanId) {
         scopeCombo.addItem(new Scope("Todos los planes activos · Semestre " + period, period, null, null));
         for (PlanAcademico plan : activePlans) {
-            if (!plan.isActivo() || plan.isEsPlantilla()) {
+            if (!plan.isActivo()) {
                 continue;
             }
             String planName = plan.getNombrePlan();

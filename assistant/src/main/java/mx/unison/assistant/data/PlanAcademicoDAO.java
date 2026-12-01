@@ -15,12 +15,12 @@ import mx.unison.assistant.model.PlanAcademico;
 
 /**
  * Objeto de Acceso a Datos (DAO) para la tabla {@code PlanAcademico}.
- * Permite listar, crear, versionar, activar y eliminar planes y plantillas (RF-01, RF-02, RF-08, RF-09, RF-24, RF-25).
+ * Permite listar, crear, versionar, activar y eliminar planes (RF-01, RF-02, RF-08, RF-09, RF-24).
  */
 public class PlanAcademicoDAO {
 
     private static final String SELECT_COLUMNS =
-            "SELECT IdPlanAcademico, NombrePlan, AnioPlan, PeriodoPlan, Estado, EsPlantilla, IdPlanOrigen, "
+            "SELECT IdPlanAcademico, NombrePlan, AnioPlan, PeriodoPlan, Estado, IdPlanOrigen, "
           + "FechaCreacion, FechaModificacion FROM PlanAcademico ";
     private static final String ORDER_BY_PERIOD = "ORDER BY AnioPlan DESC, PeriodoPlan DESC, IdPlanAcademico ASC";
 
@@ -35,37 +35,26 @@ public class PlanAcademicoDAO {
     private final EvidenciaDAO evidenciaDAO = new EvidenciaDAO();
 
     /**
-     * Obtiene los planes regulares (sin plantillas) ordenados del más reciente al más antiguo.
+     * Obtiene los planes ordenados del más reciente al más antiguo.
      *
      * @return lista de {@link PlanAcademico}.
      * @throws SQLException si ocurre un error SQL.
      */
     public List<PlanAcademico> findAll() throws SQLException {
-        return findByTemplateFlag(false);
-    }
-
-    /** Obtiene las plantillas reutilizables (RF-25). */
-    public List<PlanAcademico> findTemplates() throws SQLException {
-        return findByTemplateFlag(true);
-    }
-
-    private List<PlanAcademico> findByTemplateFlag(boolean templates) throws SQLException {
-        String sql = SELECT_COLUMNS + "WHERE EsPlantilla = ? " + ORDER_BY_PERIOD;
+        String sql = SELECT_COLUMNS + ORDER_BY_PERIOD;
         List<PlanAcademico> plans = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setInt(1, templates ? 1 : 0);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    plans.add(mapRow(rs));
-                }
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                plans.add(mapRow(rs));
             }
         }
         return plans;
     }
 
     /**
-     * Busca un plan académico o plantilla por su identificador único.
+     * Busca un plan académico por su identificador único.
      *
      * @param idPlanAcademico ID del plan.
      * @return {@link Optional} con el plan encontrado.
@@ -90,7 +79,7 @@ public class PlanAcademicoDAO {
     }
 
     /**
-     * Inserta un nuevo plan académico o plantilla con su estado, marca de plantilla y plan de origen.
+     * Inserta un nuevo plan académico con su estado y plan de origen.
      * Las fechas de creación y modificación las pone SQLite.
      *
      * @param plan objeto {@link PlanAcademico} a guardar.
@@ -104,28 +93,23 @@ public class PlanAcademicoDAO {
     }
 
     /**
-     * Inserta un plan nuevo y copia los registros base de otro plan en una sola transacción (RF-24, RF-25).
+     * Inserta un plan nuevo y copia los registros base de otro plan en una sola transacción (RF-24).
      * Los registros copiados quedan en Pendiente, sin fechas, sin opción y sin documentos adjuntos.
      *
      * @param plan plan nuevo a guardar.
-     * @param sourcePlanId plan o plantilla de donde se copian los registros.
-     * @param sourceIsTemplate si el origen debe ser una plantilla ({@code true}) o un plan regular.
+     * @param sourcePlanId plan de donde se copian los registros.
      * @param targetPeriod periodo para los registros copiados; {@code null} conserva el de cada registro.
      * @return número de registros copiados.
-     * @throws IllegalArgumentException si el origen ya no existe o cambió de tipo.
+     * @throws IllegalArgumentException si el origen ya no existe.
      * @throws SQLException si ocurre un error SQL; en ese caso no se guarda nada.
      */
-    public int insertWithBaseRecords(PlanAcademico plan, int sourcePlanId, boolean sourceIsTemplate,
-                                     String targetPeriod) throws SQLException {
+    public int insertWithBaseRecords(PlanAcademico plan, int sourcePlanId, String targetPeriod) throws SQLException {
         try (Connection conn = DatabaseConnection.getConnection()) {
             conn.setAutoCommit(false);
             try {
                 Optional<PlanAcademico> source = findById(conn, sourcePlanId);
                 if (source.isEmpty()) {
                     throw new IllegalArgumentException("El plan de origen ya no existe.");
-                }
-                if (source.get().isEsPlantilla() != sourceIsTemplate) {
-                    throw new IllegalArgumentException("El plan de origen cambió. Vuelve a abrirlo e intenta de nuevo.");
                 }
                 int newPlanId = insert(conn, plan);
                 int copiedRecordCount = evidenciaDAO.copyBaseRecords(conn, sourcePlanId, newPlanId, targetPeriod);
@@ -140,15 +124,14 @@ public class PlanAcademicoDAO {
     }
 
     private int insert(Connection conn, PlanAcademico plan) throws SQLException {
-        String sql = "INSERT INTO PlanAcademico (NombrePlan, AnioPlan, PeriodoPlan, Estado, EsPlantilla, IdPlanOrigen) "
-                   + "VALUES (?, ?, ?, ?, ?, ?)";
+        String sql = "INSERT INTO PlanAcademico (NombrePlan, AnioPlan, PeriodoPlan, Estado, IdPlanOrigen) "
+                   + "VALUES (?, ?, ?, ?, ?)";
         try (PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
             ps.setString(1, plan.getNombrePlan());
             ps.setInt(2, plan.getAnioPlan());
             ps.setString(3, plan.getPeriodoPlan());
             ps.setString(4, plan.getEstado().toDb());
-            ps.setInt(5, plan.isEsPlantilla() ? 1 : 0);
-            setPlanOrigen(ps, 6, plan.getIdPlanOrigen());
+            setPlanOrigen(ps, 5, plan.getIdPlanOrigen());
             ps.executeUpdate();
             try (ResultSet keys = ps.getGeneratedKeys()) {
                 if (keys.next()) {
@@ -186,20 +169,20 @@ public class PlanAcademicoDAO {
         return idPlanAcademico;
     }
 
-    /** Da de alta el plan regular indicado. */
+    /** Da de alta el plan indicado. */
     public void activate(int idPlanAcademico) throws SQLException {
-        String sql = "UPDATE PlanAcademico SET Estado = 'ACTIVO' WHERE IdPlanAcademico = ? AND EsPlantilla = 0";
+        String sql = "UPDATE PlanAcademico SET Estado = 'ACTIVO' WHERE IdPlanAcademico = ?";
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement statement = conn.prepareStatement(sql)) {
             statement.setInt(1, idPlanAcademico);
             if (statement.executeUpdate() == 0) {
-                throw new IllegalArgumentException("El plan académico ya no existe o es una plantilla.");
+                throw new IllegalArgumentException("El plan académico ya no existe.");
             }
         }
     }
 
     /**
-     * Elimina un plan académico o plantilla y todas sus evidencias en una sola transacción (RF-09).
+     * Elimina un plan académico y todas sus evidencias en una sola transacción (RF-09).
      * Las versiones derivadas pasan a depender del origen del plan borrado para no romper el linaje.
      *
      * @param idPlanAcademico identificador del plan a borrar.
@@ -293,7 +276,6 @@ public class PlanAcademicoDAO {
                 rs.getString("PeriodoPlan")
         );
         plan.setEstado(EstadoPlan.fromDb(rs.getString("Estado")));
-        plan.setEsPlantilla(rs.getInt("EsPlantilla") == 1);
         int idPlanOrigen = rs.getInt("IdPlanOrigen");
         plan.setIdPlanOrigen(rs.wasNull() ? null : idPlanOrigen);
         plan.setFechaCreacion(rs.getString("FechaCreacion"));

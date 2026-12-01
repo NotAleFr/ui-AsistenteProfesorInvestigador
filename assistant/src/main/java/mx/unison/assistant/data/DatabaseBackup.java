@@ -36,7 +36,7 @@ public final class DatabaseBackup {
                     "SHA256", "FechaSubida", "IdEvidencia"),
             "Alertas", List.of("IdAlerta", "ContenidoAlerta", "FechaHoraCreacion"));
     private static final List<String> PLAN_COLUMNS_V2 = List.of(
-            "Estado", "EsPlantilla", "IdPlanOrigen", "FechaCreacion", "FechaModificacion");
+            "Estado", "IdPlanOrigen", "FechaCreacion", "FechaModificacion");
 
     private DatabaseBackup() {}
 

@@ -36,7 +36,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Versionado, duplicación, plantillas y movimiento de registros entre planes (RF-08, RF-09, RF-24 a RF-26).
+ * Versionado, duplicación y movimiento de registros entre planes (RF-08, RF-09, RF-24, RF-26).
  */
 class PlanVersioningAndTemplatesTest {
 
@@ -81,7 +81,6 @@ class PlanVersioningAndTemplatesTest {
         PlanAcademico plan = planService.createPlan("Plan 2026-2", ANIO, PERIODO);
 
         assertEquals(EstadoPlan.BORRADOR, plan.getEstado());
-        assertFalse(plan.isEsPlantilla());
         assertNull(plan.getIdPlanOrigen());
         assertFalse(plan.getFechaCreacion().isBlank());
         assertFalse(plan.getFechaModificacion().isBlank());
@@ -175,49 +174,17 @@ class PlanVersioningAndTemplatesTest {
     }
 
     @Test
-    void testPlantillaNoSePuedeActivar() throws Exception {
-        PlanAcademico plan = planService.createPlan("Plan origen", ANIO, PERIODO);
-        PlanAcademico plantilla = planService.duplicatePlan(plan.getIdPlanAcademico(), DuplicateMode.TEMPLATE,
-                "Plantilla semestral", ANIO, PERIODO);
-
-        assertTrue(plantilla.isEsPlantilla());
-        assertEquals(List.of("Plan origen"), nombres(planService.listPlans()));
-        assertEquals(List.of("Plantilla semestral"), nombres(planService.listTemplates()));
-        assertThrows(IllegalArgumentException.class, () -> planService.activatePlan(plantilla.getIdPlanAcademico()));
-        assertThrows(IllegalArgumentException.class,
-                () -> new PlanAcademicoDAO().activate(plantilla.getIdPlanAcademico()));
-
-        // El CHECK de la tabla también lo impide
-        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + DatabaseConnection.getDbFilePath());
-             Statement stmt = conn.createStatement()) {
-            assertThrows(SQLException.class, () -> stmt.executeUpdate(
-                    "UPDATE PlanAcademico SET Estado = 'ACTIVO' WHERE IdPlanAcademico = "
-                            + plantilla.getIdPlanAcademico()));
-        }
-        assertEquals(EstadoPlan.BORRADOR,
-                planService.findPlanById(plantilla.getIdPlanAcademico()).get().getEstado());
-    }
-
-    @Test
-    void testNombreUnicoPorAmbito() throws Exception {
+    void testNombreUnicoEntrePlanes() throws Exception {
         PlanAcademico plan = planService.createPlan("Plan común", ANIO, PERIODO);
 
-        // Una plantilla puede llamarse igual que un plan, pero no igual que otra plantilla
-        PlanAcademico plantilla = planService.duplicatePlan(plan.getIdPlanAcademico(), DuplicateMode.TEMPLATE,
-                "Plan común", ANIO, PERIODO);
-        assertTrue(plantilla.isEsPlantilla());
-        assertThrows(IllegalArgumentException.class, () -> planService.duplicatePlan(plan.getIdPlanAcademico(),
-                DuplicateMode.TEMPLATE, "PLAN COMÚN", ANIO, PERIODO));
         assertThrows(IllegalArgumentException.class, () -> planService.duplicatePlan(plan.getIdPlanAcademico(),
                 DuplicateMode.INDEPENDENT_COPY, "plan común", ANIO, PERIODO));
         assertThrows(IllegalArgumentException.class, () -> planService.duplicatePlan(plan.getIdPlanAcademico(),
                 DuplicateMode.INDEPENDENT_COPY, "Copia", 2026, "2027-1"));
-        assertThrows(IllegalArgumentException.class, () -> planService.duplicatePlan(plantilla.getIdPlanAcademico(),
-                DuplicateMode.NEW_VERSION, "Versión de plantilla", ANIO, PERIODO));
     }
 
     @Test
-    void testDuplicarYCrearDesdePlantillaNoCopiaAdjuntos() throws Exception {
+    void testDuplicarPlanNoCopiaAdjuntos() throws Exception {
         PlanAcademico origen = planService.createPlan("Plan con adjuntos", ANIO, PERIODO);
         Evidencia registro = agregarRegistro(origen, "Registro con adjunto");
         registro.setDescripcion("Descripción base");
@@ -226,24 +193,14 @@ class PlanVersioningAndTemplatesTest {
 
         PlanAcademico copia = planService.duplicatePlan(origen.getIdPlanAcademico(),
                 DuplicateMode.INDEPENDENT_COPY, "Plan 2027-1", 2027, "2027-1");
-        PlanAcademico plantilla = planService.duplicatePlan(origen.getIdPlanAcademico(),
-                DuplicateMode.TEMPLATE, "Plantilla con adjuntos", ANIO, PERIODO);
-        PlanAcademico desdePlantilla = planService.createPlanFromTemplate(plantilla.getIdPlanAcademico(),
-                "Plan 2027-2", 2027, "2027-2");
 
         assertRegistroBase(copia, "2027-1");
-        assertRegistroBase(plantilla, PERIODO);
-        assertRegistroBase(desdePlantilla, "2027-2");
-        assertNull(desdePlantilla.getIdPlanOrigen());
-        assertFalse(desdePlantilla.isEsPlantilla());
-        assertEquals(1, planService.countRecords(desdePlantilla.getIdPlanAcademico()));
+        assertNull(copia.getIdPlanOrigen());
+        assertEquals(1, planService.countRecords(copia.getIdPlanAcademico()));
         // El origen conserva su adjunto y su seguimiento
         Evidencia original = evidenciaDAO.findById(registro.getIdEvidencia()).get();
         assertEquals(1, original.getDocumentos().size());
         assertEquals(ESTATUS_ENTREGADO, original.getIdEstatus());
-
-        assertThrows(IllegalArgumentException.class, () -> planService.createPlanFromTemplate(
-                origen.getIdPlanAcademico(), "No es plantilla", ANIO, PERIODO));
     }
 
     @Test
@@ -269,17 +226,10 @@ class PlanVersioningAndTemplatesTest {
     }
 
     @Test
-    void testMoverDesdeOHaciaPlantillaFalla() throws Exception {
+    void testMoverListaVaciaFalla() throws Exception {
         PlanAcademico plan = planService.createPlan("Plan regular", ANIO, PERIODO);
         Evidencia registro = agregarRegistro(plan, "Registro regular");
-        PlanAcademico plantilla = planService.duplicatePlan(plan.getIdPlanAcademico(), DuplicateMode.TEMPLATE,
-                "Plantilla", ANIO, PERIODO);
-        Evidencia registroPlantilla = planService.getRecords(plantilla.getIdPlanAcademico()).get(0);
 
-        assertThrows(IllegalArgumentException.class,
-                () -> planService.moveRecords(List.of(registro.getIdEvidencia()), null, plantilla.getIdPlanAcademico()));
-        assertThrows(IllegalArgumentException.class, () -> planService.moveRecords(
-                List.of(registroPlantilla.getIdEvidencia()), null, plan.getIdPlanAcademico()));
         assertThrows(IllegalArgumentException.class,
                 () -> planService.moveRecords(List.of(), null, plan.getIdPlanAcademico()));
         assertEquals(plan.getIdPlanAcademico(),
@@ -406,16 +356,14 @@ class PlanVersioningAndTemplatesTest {
     }
 
     @Test
-    void testCopiarDesdeOrigenDeOtroTipoNoCreaPlan() throws Exception {
+    void testCopiarDesdeOrigenInexistenteNoCreaPlan() throws Exception {
         PlanAcademico plan = planService.createPlan("Plan regular", ANIO, PERIODO);
         agregarRegistro(plan, "Registro");
         PlanAcademico copia = new PlanAcademico(0, "Copia fallida", ANIO, PERIODO);
         PlanAcademicoDAO planDAO = new PlanAcademicoDAO();
 
         assertThrows(IllegalArgumentException.class,
-                () -> planDAO.insertWithBaseRecords(copia, plan.getIdPlanAcademico(), true, PERIODO));
-        assertThrows(IllegalArgumentException.class,
-                () -> planDAO.insertWithBaseRecords(copia, 9999, false, PERIODO));
+                () -> planDAO.insertWithBaseRecords(copia, 9999, PERIODO));
         assertEquals(0, copia.getIdPlanAcademico());
         assertEquals(List.of("Plan regular"), nombres(planService.listPlans()));
     }

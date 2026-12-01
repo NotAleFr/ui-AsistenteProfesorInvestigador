@@ -27,7 +27,6 @@ import mx.unison.assistant.ui.dialogs.RegistroDialog;
 
 public class PlanAcademicoView extends JPanel {
 
-    private static final String TEMPLATE_LABEL = "Plantilla";
     private static final String NOTICE_TITLE = "Aviso";
     private static final String PLAN_TITLE = "Plan académico";
     static final String LOCKED_EDIT_TOOLTIP =
@@ -36,13 +35,12 @@ public class PlanAcademicoView extends JPanel {
     final AppServices services;
 
     JComboBox<PlanAcademico> planCombo = new JComboBox<>();
-    JLabel planComboLabel = new JLabel();
+    JLabel planComboLabel = new JLabel("Elige un plan");
     JLabel periodValue = new JLabel("-");
     JLabel statusValue = new JLabel("-");
     JLabel datesLabel = new JLabel(" ");
     JButton openOriginButton;
     JButton addRecordButton;
-    JMenuItem toggleTemplatesItem;
     JLabel selectionLabel = new JLabel();
     JButton editRecordButton;
     JButton moveRecordsButton;
@@ -55,8 +53,6 @@ public class PlanAcademicoView extends JPanel {
     Map<Integer, List<Evidencia>> recordsByCategory = new LinkedHashMap<>();
     PlanAcademico currentPlan;
     PlanAcademico originPlan;
-    // false = planes regulares, true = plantillas (RF-02)
-    boolean showingTemplates = false;
     boolean populatingPlans = false;
     Runnable onDataChanged;
 
@@ -88,22 +84,13 @@ public class PlanAcademicoView extends JPanel {
         loadPlans();
     }
 
-    // Selecciona un plan o plantilla; cambia de lista si no está en la que se muestra
+    // Selecciona un plan académico por ID
     public void selectPlanById(int idPlanAcademico) {
         if (selectInCombo(idPlanAcademico)) {
             return;
         }
-        try {
-            Optional<PlanAcademico> plan = services.planes.findPlanById(idPlanAcademico);
-            if (plan.isPresent() && plan.get().isEsPlantilla() != showingTemplates) {
-                setShowingTemplates(plan.get().isEsPlantilla());
-                loadPlans();
-                selectInCombo(idPlanAcademico);
-            }
-        } catch (SQLException e) {
-            e.printStackTrace();
-            showDbError("No se pudo cargar el plan académico.");
-        }
+        loadPlans();
+        selectInCombo(idPlanAcademico);
     }
 
     private boolean selectInCombo(int idPlanAcademico) {
@@ -116,29 +103,12 @@ public class PlanAcademicoView extends JPanel {
         return false;
     }
 
-    // Título + Más acciones, Crear plan y un solo botón primario (Añadir registro)
+    // Título + Duplicar o versionar, Crear plan y un solo botón primario (Añadir registro)
     private PageHeader createHeader() {
         PageHeader header = new PageHeader(PLAN_TITLE);
-
-        JPopupMenu moreActionsMenu = new JPopupMenu();
-        JMenuItem duplicateItem = new JMenuItem("Duplicar o versionar...");
-        duplicateItem.addActionListener(e -> onDuplicateOrVersion());
-        JMenuItem fromTemplateItem = new JMenuItem("Crear plan desde plantilla...");
-        fromTemplateItem.addActionListener(e -> onCreatePlanFromTemplate());
-        toggleTemplatesItem = new JMenuItem("Ver plantillas");
-        toggleTemplatesItem.addActionListener(e -> onToggleTemplates());
-        moreActionsMenu.add(duplicateItem);
-        moreActionsMenu.add(fromTemplateItem);
-        moreActionsMenu.addSeparator();
-        moreActionsMenu.add(toggleTemplatesItem);
-
-        JButton moreActionsButton = Ui.secondaryButton("Más acciones ▾", null);
-        moreActionsButton.addActionListener(e ->
-            moreActionsMenu.show(moreActionsButton, 0, moreActionsButton.getHeight()));
-
         addRecordButton = Ui.primaryButton("Añadir registro", () -> onAddRecord());
 
-        header.addAction(moreActionsButton);
+        header.addAction(Ui.secondaryButton("Duplicar o versionar", () -> onDuplicateOrVersion()));
         header.addAction(Ui.secondaryButton("Crear plan", () -> onCreatePlan()));
         header.addAction(addRecordButton);
         return header;
@@ -312,23 +282,14 @@ public class PlanAcademicoView extends JPanel {
         return footer;
     }
 
-    private void setShowingTemplates(boolean templates) {
-        showingTemplates = templates;
-        toggleTemplatesItem.setText(templates ? "Ver planes" : "Ver plantillas");
-    }
-
     // Vuelve a leer la lista para mostrar el estado y las fechas que guardó la BD
     private void loadPlans() {
-        planComboLabel.setText(showingTemplates ? "Elige una plantilla" : "Elige un plan");
         PlanAcademico previousSelected = (PlanAcademico) planCombo.getSelectedItem();
         populatingPlans = true;
         try {
             planCombo.removeAllItems();
             try {
-                List<PlanAcademico> plans = showingTemplates
-                    ? services.planes.listTemplates()
-                    : services.planes.listPlans();
-                for (PlanAcademico plan : plans) {
+                for (PlanAcademico plan : services.planes.listPlans()) {
                     planCombo.addItem(plan);
                 }
                 if (previousSelected != null) {
@@ -376,9 +337,8 @@ public class PlanAcademicoView extends JPanel {
         }
     }
 
-    // Plan recién guardado: se muestra en su lista (planes o plantillas) y se selecciona
+    // Plan recién guardado: se recarga la lista y se selecciona
     private void showSavedPlan(PlanAcademico savedPlan) {
-        setShowingTemplates(savedPlan.isEsPlantilla());
         loadPlans();
         selectInCombo(savedPlan.getIdPlanAcademico());
         notifyDataChanged();
@@ -417,14 +377,10 @@ public class PlanAcademicoView extends JPanel {
         }
     }
 
-    // Nueva versión, copia independiente o plantilla (RF-24, RF-25)
+    // Nueva versión o copia independiente (RF-24)
     public void onDuplicateOrVersion() {
         if (currentPlan == null) {
             Ui.info(this, NOTICE_TITLE, "Primero selecciona el plan que deseas duplicar.");
-            return;
-        }
-        if (currentPlan.isEsPlantilla()) {
-            onCreatePlanFromTemplate();
             return;
         }
         DuplicarPlanDialog dialog = DuplicarPlanDialog.forPlan(
@@ -444,45 +400,6 @@ public class PlanAcademicoView extends JPanel {
             e.printStackTrace();
             showDbError("No se pudo duplicar el plan académico.");
         }
-    }
-
-    public void onCreatePlanFromTemplate() {
-        List<PlanAcademico> templates;
-        try {
-            templates = services.planes.listTemplates();
-        } catch (SQLException e) {
-            e.printStackTrace();
-            showDbError("No se pudieron cargar las plantillas.");
-            return;
-        }
-        if (templates.isEmpty()) {
-            Ui.info(this, PLAN_TITLE, "Aún no hay plantillas. Usa \"Duplicar o versionar...\" para guardar "
-                + "un plan como plantilla.");
-            return;
-        }
-        PlanAcademico selectedTemplate = currentPlan != null && currentPlan.isEsPlantilla() ? currentPlan : null;
-        DuplicarPlanDialog dialog = DuplicarPlanDialog.forTemplates(
-            SwingUtilities.getWindowAncestor(this), services, templates, selectedTemplate);
-        dialog.setVisible(true);
-        if (!dialog.isAccepted()) {
-            return;
-        }
-        try {
-            PlanAcademico created = services.planes.createPlanFromTemplate(
-                dialog.getSourcePlan().getIdPlanAcademico(), dialog.getTargetName(),
-                dialog.getTargetYear(), dialog.getTargetPeriod());
-            showSavedPlan(created);
-        } catch (IllegalArgumentException e) {
-            showWarning(e.getMessage());
-        } catch (SQLException e) {
-            e.printStackTrace();
-            showDbError("No se pudo crear el plan desde la plantilla.");
-        }
-    }
-
-    public void onToggleTemplates() {
-        setShowingTemplates(!showingTemplates);
-        loadPlans();
     }
 
     public void onOpenOriginPlan() {
@@ -526,9 +443,7 @@ public class PlanAcademicoView extends JPanel {
         boolean hasPlan = currentPlan != null;
         addRecordButton.setEnabled(hasPlan);
         deletePlanButton.setEnabled(hasPlan);
-        deletePlanButton.setText(hasPlan && currentPlan.isEsPlantilla() ? "Eliminar plantilla" : "Eliminar Plan");
-        // Las plantillas y los planes ya activos no se dan de alta (RF-08, RF-25)
-        activatePlanButton.setEnabled(hasPlan && !currentPlan.isEsPlantilla() && !currentPlan.isActivo());
+        activatePlanButton.setEnabled(hasPlan && !currentPlan.isActivo());
 
         if (!hasPlan) {
             statusValue.setText("-");
@@ -536,7 +451,7 @@ public class PlanAcademicoView extends JPanel {
             openOriginButton.setVisible(false);
             return;
         }
-        statusValue.setText(currentPlan.isEsPlantilla() ? TEMPLATE_LABEL : currentPlan.getEstado().getLabel());
+        statusValue.setText(currentPlan.getEstado().getLabel());
         datesLabel.setText(datesText());
         openOriginButton.setText(originPlan != null ? "Abrir " + originPlan.getNombrePlan() : "Abrir");
         openOriginButton.setVisible(originPlan != null);
@@ -575,7 +490,6 @@ public class PlanAcademicoView extends JPanel {
         } else {
             selectionLabel.setText(selectedCount + " registros seleccionados");
         }
-        boolean regularPlan = currentPlan != null && !currentPlan.isEsPlantilla();
         // En planes activos o archivados los datos de alta ya no se editan; sí se pueden añadir, mover y eliminar
         boolean draftPlan = currentPlan != null && currentPlan.getEstado() == EstadoPlan.BORRADOR;
         editRecordButton.setEnabled(selectedCount == 1 && draftPlan);
@@ -584,7 +498,7 @@ public class PlanAcademicoView extends JPanel {
         } else {
             editRecordButton.setToolTipText(null);
         }
-        moveRecordsButton.setEnabled(selectedCount > 0 && regularPlan);
+        moveRecordsButton.setEnabled(selectedCount > 0 && currentPlan != null);
         deleteRecordsButton.setEnabled(selectedCount > 0);
     }
 
@@ -669,7 +583,7 @@ public class PlanAcademicoView extends JPanel {
 
     public void onMoveRecords() {
         List<Evidencia> selected = selectedRecords();
-        if (selected.isEmpty() || currentPlan == null || currentPlan.isEsPlantilla()) {
+        if (selected.isEmpty() || currentPlan == null) {
             Ui.info(this, NOTICE_TITLE, "Selecciona los registros que deseas mover o copiar.");
             return;
         }
@@ -754,10 +668,6 @@ public class PlanAcademicoView extends JPanel {
             Ui.info(this, NOTICE_TITLE, "No hay ningún plan seleccionado.");
             return;
         }
-        if (currentPlan.isEsPlantilla()) {
-            Ui.info(this, PLAN_TITLE, "Una plantilla no puede darse de alta. Crea un plan desde ella.");
-            return;
-        }
         if (currentPlan.isActivo()) {
             Ui.info(this, PLAN_TITLE, "Este plan ya está activo en Seguimiento.");
             return;
@@ -783,8 +693,7 @@ public class PlanAcademicoView extends JPanel {
             Ui.info(this, NOTICE_TITLE, "No hay ningún plan para eliminar.");
             return;
         }
-        String kind = currentPlan.isEsPlantilla() ? "la plantilla" : "el plan";
-        String question = "¿Deseas eliminar " + kind + " \"" + currentPlan.getNombrePlan()
+        String question = "¿Deseas eliminar el plan \"" + currentPlan.getNombrePlan()
             + "\" junto con todos sus registros y archivos adjuntos? Las versiones derivadas se conservarán.";
         if (Ui.confirm(this, question)) {
             try {
