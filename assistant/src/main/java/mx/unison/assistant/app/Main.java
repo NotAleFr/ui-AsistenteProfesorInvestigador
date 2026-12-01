@@ -46,6 +46,11 @@ public class Main {
         try {
             AppServices services = new AppServices();
             boolean hasUser = services.auth.hasUser();
+            boolean demoWithoutUser = Boolean.getBoolean(DatabaseConnection.DEMO_PROPERTY) && !hasUser;
+            if (demoWithoutUser) {
+                new MainWindow(services).show();
+                return;
+            }
             AccesoUsuarioDialog access = new AccesoUsuarioDialog(null, services);
             if (hasUser ? access.showLogin() : access.showSetup()) {
                 new MainWindow(services).show();
