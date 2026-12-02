@@ -3,13 +3,13 @@
 Aplicación de escritorio en Java 27 (Swing, FlatLaf y SQLite) para gestionar planes académicos, evidencias y seguimiento del PEDPD.
 
 ## Documentación de Usuario
-[Manual de usuario](https://docs.google.com/document/d/1KRZg120SkMORPYGMm4PGqgdmPpI2XhifrArnOKTHU10/edit?usp=sharing)
+- [Manual de usuario](https://docs.google.com/document/d/1KRZg120SkMORPYGMm4PGqgdmPpI2XhifrArnOKTHU10/edit?usp=sharing)
 
 ## Documentacion de Desarrollador
-[Manual Técnico](https://docs.google.com/document/d/1YedB0MuizZ0mDvjte5JH1HfYcG20upHc/edit?usp=sharing)
-[SRS (Requerimientos de Software)](https://drive.google.com/file/d/1lYgn6g_fRPEk_ofeDrWVc-xKEQvjFNYl/view?usp=sharing)
-[DDS (Documento de diseño de Software)](https://drive.google.com/file/d/1AVHlTgo03sYqvoo9w7b65OsRxxXI0gO8/view?usp=sharing)
-[Plan de Pruebas](https://drive.google.com/file/d/1-PelBzrPBvPgbIMtoR8lFNDzIklhTFWr/view?usp=sharing) 
+- [Manual Técnico](https://docs.google.com/document/d/1YedB0MuizZ0mDvjte5JH1HfYcG20upHc/edit?usp=sharing)
+- [SRS (Requerimientos de Software)](https://drive.google.com/file/d/1lYgn6g_fRPEk_ofeDrWVc-xKEQvjFNYl/view?usp=sharing)
+- [DDS (Documento de diseño de Software)](https://drive.google.com/file/d/1AVHlTgo03sYqvoo9w7b65OsRxxXI0gO8/view?usp=sharing)
+- [Plan de Pruebas](https://drive.google.com/file/d/1-PelBzrPBvPgbIMtoR8lFNDzIklhTFWr/view?usp=sharing) 
 
 ## Requisitos
 
